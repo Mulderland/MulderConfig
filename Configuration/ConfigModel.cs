@@ -67,6 +67,7 @@ public class ExecSpec
 {
     public required string Name { get; set; }
     public required string WorkDir { get; set; }
+    public bool? Wait { get; set; } = false;
 }
 
 public class OperationAction

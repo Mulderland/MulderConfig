@@ -12,7 +12,7 @@ public class LaunchManager(ConfigModel config, string title, IReadOnlyDictionary
 {
     public void Launch()
     {
-        var (exePath, workDir, args) = ResolveLaunch();
+        var (exePath, workDir, wait, args) = ResolveLaunch();
 
         if (!File.Exists(exePath))
         {
@@ -30,9 +30,14 @@ public class LaunchManager(ConfigModel config, string title, IReadOnlyDictionary
             }
         };
         process.Start();
+
+        if (wait)
+        {
+            process.WaitForExit();
+        }
     }
 
-    internal (string exePath, string workDir, string args) ResolveLaunch()
+    internal (string exePath, string workDir, bool wait, string args) ResolveLaunch()
     {
         var selected = new Dictionary<string, object?>(choices, StringComparer.OrdinalIgnoreCase)
         {
@@ -42,6 +47,7 @@ public class LaunchManager(ConfigModel config, string title, IReadOnlyDictionary
         // Defaults
         var exePath = MakePath(config.Game.OriginalExe);
         var workDir = Application.StartupPath;
+        bool wait = false;
         var args = new List<string>();
 
         foreach (var rule in config.Actions.Launch)
@@ -54,6 +60,7 @@ public class LaunchManager(ConfigModel config, string title, IReadOnlyDictionary
             {
                 exePath = MakePath(rule.Exec.Name);
                 workDir = MakePath(rule.Exec.WorkDir);
+                wait = rule.Exec.Wait ?? false;
             }
 
             // Cumulative: append all matching args
@@ -67,7 +74,7 @@ public class LaunchManager(ConfigModel config, string title, IReadOnlyDictionary
             }
         }
 
-        return (exePath, workDir, string.Join(" ", args));
+        return (exePath, workDir, wait, string.Join(" ", args));
     }
 
     private static string MakePath(string path)

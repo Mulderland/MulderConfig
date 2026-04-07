@@ -41,7 +41,7 @@ public class LaunchManagerTests
           title: "default",
           choices: new Dictionary<string, object?> { ["Renderer"] = "DX11" });
 
-        var (exePath, workDir, args) = manager.ResolveLaunch();
+        var (exePath, workDir, _, args) = manager.ResolveLaunch();
 
         Assert.Equal(System.IO.Path.Combine(System.Windows.Forms.Application.StartupPath, "Game.exe"), exePath);
         Assert.Equal(System.Windows.Forms.Application.StartupPath, workDir);
@@ -79,7 +79,7 @@ public class LaunchManagerTests
           title: "default",
           choices: new Dictionary<string, object?> { ["Renderer"] = "DX9" });
 
-        var (exePath, workDir, args) = manager.ResolveLaunch();
+        var (exePath, workDir, _, args) = manager.ResolveLaunch();
 
         var expectedExePath = System.IO.Path.GetFullPath(
             System.IO.Path.Combine(System.Windows.Forms.Application.StartupPath, "dx9_alt.exe"));

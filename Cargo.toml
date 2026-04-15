@@ -1,0 +1,10 @@
+[package]
+name = "mulder-config"
+version = "2.0.0"
+edition = "2024"
+
+[[bin]]
+name = "MulderConfig"
+path = "src/main.rs"
+
+[dependencies]

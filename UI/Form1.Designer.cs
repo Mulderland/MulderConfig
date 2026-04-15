@@ -22,9 +22,9 @@ namespace MulderConfig.UI
             btnApply = new Button();
             btnSave = new Button();
             SuspendLayout();
-            // 
+            //
             // comboBoxTitle
-            // 
+            //
             comboBoxTitle.BackColor = Color.FromArgb(89, 101, 119);
             comboBoxTitle.Font = new Font("Segoe UI", 9F);
             comboBoxTitle.ForeColor = SystemColors.HighlightText;
@@ -34,9 +34,9 @@ namespace MulderConfig.UI
             comboBoxTitle.Size = new Size(418, 23);
             comboBoxTitle.TabIndex = 0;
             comboBoxTitle.SelectedIndexChanged += comboBoxTitle_SelectedIndexChanged;
-            // 
+            //
             // panelOptions
-            // 
+            //
             panelOptions.AutoSize = true;
             panelOptions.BorderStyle = BorderStyle.FixedSingle;
             panelOptions.ForeColor = SystemColors.Control;
@@ -45,9 +45,9 @@ namespace MulderConfig.UI
             panelOptions.Padding = new Padding(20);
             panelOptions.Size = new Size(600, 60);
             panelOptions.TabIndex = 1;
-            // 
+            //
             // btnApply
-            // 
+            //
             btnApply.Location = new Point(537, 12);
             btnApply.Name = "btnApply";
             btnApply.Size = new Size(75, 23);
@@ -55,9 +55,9 @@ namespace MulderConfig.UI
             btnApply.Text = "Apply";
             btnApply.UseVisualStyleBackColor = true;
             btnApply.Click += btnApply_Click;
-            // 
+            //
             // btnSave
-            // 
+            //
             btnSave.Location = new Point(436, 12);
             btnSave.Name = "btnSave";
             btnSave.Size = new Size(95, 23);
@@ -65,9 +65,9 @@ namespace MulderConfig.UI
             btnSave.Text = "Save Config";
             btnSave.UseVisualStyleBackColor = true;
             btnSave.Click += btnSave_Click;
-            // 
+            //
             // Form1
-            // 
+            //
             AutoScaleDimensions = new SizeF(7F, 15F);
             AutoScaleMode = AutoScaleMode.Font;
             AutoSize = true;

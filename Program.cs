@@ -20,7 +20,7 @@ internal static class Program
         try
         {
             config = ConfigProvider.GetConfig();
-        } 
+        }
         catch (Exception ex)
         {
             MessageBox.Show($"Error loading configuration:\n{ex.Message}");

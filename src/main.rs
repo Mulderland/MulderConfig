@@ -1,3 +1,9 @@
+mod config;
+
+use config::loader::ConfigLoader;
+
 fn main() {
-    println!("Hello, world!");
+    let config = ConfigLoader::load("MulderConfig.json").expect("Failed to load config");
+
+    println!("Game: {}", config.game.title);
 }

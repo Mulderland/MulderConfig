@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod config;
 mod mode_detector;
 mod ui;
@@ -11,7 +13,7 @@ fn main() {
     let mode = detect_mode();
 
     match mode {
-        Mode::Config => { ui::run(); }
+        Mode::Config => { ui::run(config); }
         Mode::Apply => { println!("Applying conf for Game: {}", config.game.title); }
         Mode::Launch => { println!("Launch Game: {}", config.game.title); }
     }

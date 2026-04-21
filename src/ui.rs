@@ -11,11 +11,21 @@ use crate::config::model::{ConfigModel, OptionGroup, OptionGroupType};
 // Layout constants
 // -------------------------
 const WIN_W: i32 = 620;
-const MARGIN: i32 = 10;
+const MARGIN: i32 = 12;
+const CTRL_H: i32 = 23;        // combobox / button height
+const TOOLBAR_H: i32 = 47;     // MARGIN + CTRL_H + MARGIN
+const BTN_APPLY_W: i32 = 80;
+const BTN_SAVE_W: i32 = 95;
 const GROUP_TITLE_H: i32 = 22;
 const ITEM_H: i32 = 24;
 const GROUP_PAD_BOTTOM: i32 = 8;
 const GROUP_GAP: i32 = 8;
+
+// Toolbar positions (right-aligned)
+const BTN_APPLY_X: i32 = WIN_W - MARGIN - BTN_APPLY_W;
+const BTN_SAVE_X: i32 = BTN_APPLY_X - 5 - BTN_SAVE_W;
+const COMBO_X: i32 = MARGIN;
+const COMBO_W: i32 = BTN_SAVE_X - 5 - MARGIN;
 
 fn to_wstring(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -45,9 +55,7 @@ pub fn run(config: ConfigModel) {
     unsafe {
         let h_instance = GetModuleHandleW(std::ptr::null());
 
-        // -------------------------
         // Register window class
-        // -------------------------
         let class_name = to_wstring("MulderConfigWnd");
         let wc = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
@@ -59,34 +67,27 @@ pub fn run(config: ConfigModel) {
         };
         RegisterClassW(&wc);
 
-        // -------------------------
         // Compute client height
-        // -------------------------
-        let mut client_h = MARGIN;
+        let mut content_h = MARGIN;
         for group in &config.option_groups {
             let n = item_count(group) as i32;
-            client_h += GROUP_TITLE_H + n * ITEM_H + GROUP_PAD_BOTTOM + GROUP_GAP;
+            content_h += GROUP_TITLE_H + n * ITEM_H + GROUP_PAD_BOTTOM + GROUP_GAP;
         }
-        client_h += MARGIN;
+        content_h += MARGIN;
+        let client_h = TOOLBAR_H + content_h;
 
-        // -------------------------
         // Adjust for window chrome
-        // -------------------------
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
         let mut rect = RECT { left: 0, top: 0, right: WIN_W, bottom: client_h };
         AdjustWindowRect(&mut rect, style, 0);
         let win_w = rect.right - rect.left;
         let win_h = rect.bottom - rect.top;
 
-        // -------------------------
         // Center on screen
-        // -------------------------
         let x = (GetSystemMetrics(SM_CXSCREEN) - win_w) / 2;
         let y = ((GetSystemMetrics(SM_CYSCREEN) - win_h) / 2).max(0);
 
-        // -------------------------
         // Create main window
-        // -------------------------
         let title = to_wstring(&config.game.title);
         let hwnd = CreateWindowExW(
             0,
@@ -97,19 +98,71 @@ pub fn run(config: ConfigModel) {
             std::ptr::null_mut(), std::ptr::null_mut(), h_instance, std::ptr::null(),
         );
 
-        // -------------------------
-        // Build controls
-        // -------------------------
         let font = GetStockObject(DEFAULT_GUI_FONT) as usize;
         let btn_class = to_wstring("BUTTON");
+        let combo_class = to_wstring("COMBOBOX");
+
+        // -------------------------
+        // Toolbar — ComboBox
+        // -------------------------
+        let hwnd_combo = CreateWindowExW(
+            0,
+            combo_class.as_ptr(),
+            std::ptr::null(),
+            WS_CHILD | WS_VISIBLE | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
+            COMBO_X, MARGIN + 2, COMBO_W, 200,  // height 200 = taille du dropdown ouvert; +1 aligns visually with buttons
+            hwnd, std::ptr::null_mut(), h_instance, std::ptr::null(),
+        );
+        SendMessageW(hwnd_combo, WM_SETFONT, font, 1);
+
+        let game_title = to_wstring(&config.game.title);
+        SendMessageW(hwnd_combo, CB_ADDSTRING, 0, game_title.as_ptr() as LPARAM);
+        if let Some(addons) = &config.addons {
+            for addon in addons {
+                let addon_title = to_wstring(&addon.title);
+                SendMessageW(hwnd_combo, CB_ADDSTRING, 0, addon_title.as_ptr() as LPARAM);
+            }
+        }
+        SendMessageW(hwnd_combo, CB_SETCURSEL, 0, 0);
+
+        // -------------------------
+        // Toolbar — Save button
+        // -------------------------
+        let save_label = to_wstring("Save Config");
+        let hwnd_save = CreateWindowExW(
+            0,
+            btn_class.as_ptr(),
+            save_label.as_ptr(),
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
+            BTN_SAVE_X, MARGIN, BTN_SAVE_W, CTRL_H,
+            hwnd, std::ptr::null_mut(), h_instance, std::ptr::null(),
+        );
+        SendMessageW(hwnd_save, WM_SETFONT, font, 1);
+
+        // -------------------------
+        // Toolbar — Apply button
+        // -------------------------
+        let apply_label = to_wstring("Apply");
+        let hwnd_apply = CreateWindowExW(
+            0,
+            btn_class.as_ptr(),
+            apply_label.as_ptr(),
+            WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
+            BTN_APPLY_X, MARGIN, BTN_APPLY_W, CTRL_H,
+            hwnd, std::ptr::null_mut(), h_instance, std::ptr::null(),
+        );
+        SendMessageW(hwnd_apply, WM_SETFONT, font, 1);
+
+        // -------------------------
+        // Groups content
+        // -------------------------
         let panel_w = WIN_W - MARGIN * 2;
-        let mut y_pos = MARGIN;
+        let mut y_pos = TOOLBAR_H;
 
         for group in &config.option_groups {
             let items = group_items(group);
             let group_h = GROUP_TITLE_H + items.len() as i32 * ITEM_H + GROUP_PAD_BOTTOM;
 
-            // GroupBox frame
             let group_label = to_wstring(&group.name);
             let hwnd_grp = CreateWindowExW(
                 0,
@@ -121,7 +174,6 @@ pub fn run(config: ConfigModel) {
             );
             SendMessageW(hwnd_grp, WM_SETFONT, font, 1);
 
-            // Radio buttons or checkboxes
             let mut inner_y = GROUP_TITLE_H;
             for (i, value) in items.iter().enumerate() {
                 let btn_style = match &group.kind {
@@ -149,9 +201,7 @@ pub fn run(config: ConfigModel) {
             y_pos += group_h + GROUP_GAP;
         }
 
-        // -------------------------
         // Message loop
-        // -------------------------
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);

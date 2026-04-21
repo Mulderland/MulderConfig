@@ -6,7 +6,9 @@ use windows_sys::{
 };
 
 use crate::config::model::{ConfigModel, OptionGroup, OptionGroupType};
+use crate::config::when_resolver::{match_when, SelectionValue, Selections};
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 // Shared background brush — set once at startup, read in window_proc
@@ -38,23 +40,104 @@ fn to_wstring(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// Enable or disable a Win32 control (replaces EnableWindow absent from windows-sys 0.61).
+unsafe fn set_enabled(hwnd: HWND, enabled: bool) {
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let new_style = if enabled {
+            style & !(WS_DISABLED as isize)
+        } else {
+            style | WS_DISABLED as isize
+        };
+        SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
+        InvalidateRect(hwnd, std::ptr::null(), 1);
+    }
+}
+
+// -------------------------
+// App state (stored in GWLP_USERDATA)
+// -------------------------
+struct AppState {
+    config: ConfigModel,
+    /// group_name -> [(value, hwnd)]
+    radio_hwnds: HashMap<String, Vec<(String, HWND)>>,
+    /// group_name -> [(value, hwnd)]
+    checkbox_hwnds: HashMap<String, Vec<(String, HWND)>>,
+}
+
+impl AppState {
+    fn collect_selections(&self) -> Selections {
+        let mut sel = Selections::new();
+        unsafe {
+            for (group_name, items) in &self.radio_hwnds {
+                for (value, hwnd) in items {
+                    if SendMessageW(*hwnd, BM_GETCHECK, 0, 0) == 1 {
+                        sel.insert(group_name.clone(), SelectionValue::Single(value.clone()));
+                        break;
+                    }
+                }
+            }
+            for group in &self.config.option_groups {
+                if matches!(group.kind, OptionGroupType::CheckboxGroup) {
+                    if let Some(items) = self.checkbox_hwnds.get(&group.name) {
+                        let checked: Vec<String> = items
+                            .iter()
+                            .filter(|(_, h)| SendMessageW(*h, BM_GETCHECK, 0, 0) == 1)
+                            .map(|(v, _)| v.clone())
+                            .collect();
+                        sel.insert(group.name.clone(), SelectionValue::Multiple(checked));
+                    }
+                }
+            }
+        }
+        sel
+    }
+
+    unsafe fn apply_when_constraints(&self) {
+        unsafe {
+        let sel = self.collect_selections();
+        for group in &self.config.option_groups {
+            match &group.kind {
+                OptionGroupType::RadioGroup => {
+                    if let (Some(radios), Some(hwnds)) =
+                        (&group.radios, self.radio_hwnds.get(&group.name))
+                    {
+                        for (radio, (_, hwnd)) in radios.iter().zip(hwnds.iter()) {
+                            if let Some(when) = &radio.disabled_when {
+                                let disabled = match_when(when, &sel);
+                                set_enabled(*hwnd, !disabled);
+                                if disabled {
+                                    SendMessageW(*hwnd, BM_SETCHECK, 0, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+                OptionGroupType::CheckboxGroup => {
+                    if let (Some(checkboxes), Some(hwnds)) =
+                        (&group.checkboxes, self.checkbox_hwnds.get(&group.name))
+                    {
+                        for (checkbox, (_, hwnd)) in checkboxes.iter().zip(hwnds.iter()) {
+                            if let Some(when) = &checkbox.disabled_when {
+                                let disabled = match_when(when, &sel);
+                                set_enabled(*hwnd, !disabled);
+                                if disabled {
+                                    SendMessageW(*hwnd, BM_SETCHECK, 0, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        } // unsafe
+    }
+}
+
 fn item_count(group: &OptionGroup) -> usize {
     match &group.kind {
         OptionGroupType::RadioGroup => group.radios.as_ref().map_or(0, |v| v.len()),
         OptionGroupType::CheckboxGroup => group.checkboxes.as_ref().map_or(0, |v| v.len()),
-    }
-}
-
-fn group_items(group: &OptionGroup) -> Vec<&str> {
-    match &group.kind {
-        OptionGroupType::RadioGroup => group
-            .radios
-            .as_ref()
-            .map_or(vec![], |v| v.iter().map(|r| r.value.as_str()).collect()),
-        OptionGroupType::CheckboxGroup => group
-            .checkboxes
-            .as_ref()
-            .map_or(vec![], |v| v.iter().map(|c| c.value.as_str()).collect()),
     }
 }
 
@@ -169,10 +252,11 @@ pub fn run(config: ConfigModel) {
         // -------------------------
         let panel_w = WIN_W - MARGIN * 2;
         let mut y_pos = TOOLBAR_H;
+        let mut radio_hwnds: HashMap<String, Vec<(String, HWND)>> = HashMap::new();
+        let mut checkbox_hwnds: HashMap<String, Vec<(String, HWND)>> = HashMap::new();
 
         for group in &config.option_groups {
-            let items = group_items(group);
-            let group_h = GROUP_TITLE_H + items.len() as i32 * ITEM_H + GROUP_PAD_BOTTOM;
+            let group_h = GROUP_TITLE_H + item_count(group) as i32 * ITEM_H + GROUP_PAD_BOTTOM;
 
             let group_label = to_wstring(&group.name);
             let hwnd_grp = CreateWindowExW(
@@ -192,31 +276,53 @@ pub fn run(config: ConfigModel) {
             }
 
             let mut inner_y = GROUP_TITLE_H;
-            for (i, value) in items.iter().enumerate() {
-                let btn_style = match &group.kind {
-                    OptionGroupType::RadioGroup => {
-                        let mut s = WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON as u32;
-                        if i == 0 { s |= WS_GROUP; }
-                        s
+            match &group.kind {
+                OptionGroupType::RadioGroup => {
+                    if let Some(radios) = &group.radios {
+                        let group_entries = radio_hwnds.entry(group.name.clone()).or_default();
+                        for (i, radio) in radios.iter().enumerate() {
+                            let mut s = WS_CHILD | WS_VISIBLE | BS_AUTORADIOBUTTON as u32;
+                            if i == 0 { s |= WS_GROUP; }
+                            let item_label = to_wstring(&radio.value);
+                            let hwnd_item = CreateWindowExW(
+                                0, btn_class.as_ptr(), item_label.as_ptr(), s,
+                                MARGIN + 5, inner_y, panel_w - MARGIN * 2 - 10, ITEM_H,
+                                hwnd_grp, std::ptr::null_mut(), h_instance, std::ptr::null(),
+                            );
+                            SendMessageW(hwnd_item, WM_SETFONT, font, 1);
+                            group_entries.push((radio.value.clone(), hwnd_item));
+                            inner_y += ITEM_H;
+                        }
                     }
-                    OptionGroupType::CheckboxGroup => WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX as u32,
-                };
-
-                let item_label = to_wstring(value);
-                let hwnd_item = CreateWindowExW(
-                    0,
-                    btn_class.as_ptr(),
-                    item_label.as_ptr(),
-                    btn_style,
-                    MARGIN + 5, inner_y, panel_w - MARGIN * 2 - 10, ITEM_H,
-                    hwnd_grp, std::ptr::null_mut(), h_instance, std::ptr::null(),
-                );
-                SendMessageW(hwnd_item, WM_SETFONT, font, 1);
-                inner_y += ITEM_H;
+                }
+                OptionGroupType::CheckboxGroup => {
+                    if let Some(checkboxes) = &group.checkboxes {
+                        let group_entries = checkbox_hwnds.entry(group.name.clone()).or_default();
+                        for checkbox in checkboxes.iter() {
+                            let item_label = to_wstring(&checkbox.value);
+                            let hwnd_item = CreateWindowExW(
+                                0, btn_class.as_ptr(), item_label.as_ptr(),
+                                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX as u32,
+                                MARGIN + 5, inner_y, panel_w - MARGIN * 2 - 10, ITEM_H,
+                                hwnd_grp, std::ptr::null_mut(), h_instance, std::ptr::null(),
+                            );
+                            SendMessageW(hwnd_item, WM_SETFONT, font, 1);
+                            group_entries.push((checkbox.value.clone(), hwnd_item));
+                            inner_y += ITEM_H;
+                        }
+                    }
+                }
             }
 
             y_pos += group_h + GROUP_GAP;
         }
+
+        // Store app state on the window for use in window_proc
+        let state = Box::new(AppState { config, radio_hwnds, checkbox_hwnds });
+        let state_ptr = Box::into_raw(state);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
+        // Apply initial disabled_when constraints
+        (*state_ptr).apply_when_constraints();
 
         // Message loop
         let mut msg: MSG = std::mem::zeroed();
@@ -241,6 +347,12 @@ unsafe extern "system" fn groupbox_proc(
                 SetBkMode(hdc, TRANSPARENT as i32);
                 BG_BRUSH.load(Ordering::Relaxed) as usize as *mut std::ffi::c_void as LRESULT
             }
+            WM_COMMAND => {
+                // Forward to the main window so apply_when_constraints is called
+                let parent = GetParent(hwnd);
+                SendMessageW(parent, WM_COMMAND, wparam, lparam);
+                0
+            }
             _ => {
                 let orig = ORIG_GROUPBOX_PROC.load(Ordering::Relaxed);
                 CallWindowProcW(std::mem::transmute(orig), hwnd, msg, wparam, lparam)
@@ -257,7 +369,20 @@ unsafe extern "system" fn window_proc(
 ) -> LRESULT {
     unsafe {
         match msg {
+            WM_COMMAND => {
+                // Re-evaluate disabled_when after any button click
+                let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut AppState;
+                if !state_ptr.is_null() {
+                    (*state_ptr).apply_when_constraints();
+                }
+                0
+            }
             WM_DESTROY => {
+                // Free AppState
+                let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut AppState;
+                if !state_ptr.is_null() {
+                    drop(Box::from_raw(state_ptr));
+                }
                 PostQuitMessage(0);
                 0
             }

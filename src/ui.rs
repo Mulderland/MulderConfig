@@ -7,6 +7,13 @@ use windows_sys::{
 
 use crate::config::model::{ConfigModel, OptionGroup, OptionGroupType};
 
+use std::sync::atomic::{AtomicIsize, Ordering};
+
+// Shared background brush — set once at startup, read in window_proc
+static BG_BRUSH: AtomicIsize = AtomicIsize::new(0);
+// Original GroupBox wndproc — stored once on first subclass
+static ORIG_GROUPBOX_PROC: AtomicIsize = AtomicIsize::new(0);
+
 // -------------------------
 // Layout constants
 // -------------------------
@@ -57,11 +64,15 @@ pub fn run(config: ConfigModel) {
 
         // Register window class
         let class_name = to_wstring("MulderConfigWnd");
+        // Color.FromArgb(35, 35, 45) — dark Steam blue
+        let bg_color: u32 = 35 | (35 << 8) | (45 << 16);
+        let bg_brush = CreateSolidBrush(bg_color);
+        BG_BRUSH.store(bg_brush as usize as isize, Ordering::Relaxed);
         let wc = WNDCLASSW {
             lpfnWndProc: Some(window_proc),
             hInstance: h_instance,
             lpszClassName: class_name.as_ptr(),
-            hbrBackground: (COLOR_WINDOW + 1) as HBRUSH,
+            hbrBackground: bg_brush,
             style: CS_HREDRAW | CS_VREDRAW,
             ..std::mem::zeroed()
         };
@@ -110,7 +121,7 @@ pub fn run(config: ConfigModel) {
             combo_class.as_ptr(),
             std::ptr::null(),
             WS_CHILD | WS_VISIBLE | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
-            COMBO_X, MARGIN + 2, COMBO_W, 200,  // height 200 = taille du dropdown ouvert; +1 aligns visually with buttons
+            COMBO_X, MARGIN + 1, COMBO_W, 200,  // height 200 = taille du dropdown ouvert; +1 aligns visually with buttons
             hwnd, std::ptr::null_mut(), h_instance, std::ptr::null(),
         );
         SendMessageW(hwnd_combo, WM_SETFONT, font, 1);
@@ -174,6 +185,12 @@ pub fn run(config: ConfigModel) {
             );
             SendMessageW(hwnd_grp, WM_SETFONT, font, 1);
 
+            // Subclass the GroupBox so it handles WM_CTLCOLORSTATIC for its children
+            let orig = SetWindowLongPtrW(hwnd_grp, GWLP_WNDPROC, std::mem::transmute(groupbox_proc as unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT));
+            if ORIG_GROUPBOX_PROC.load(Ordering::Relaxed) == 0 {
+                ORIG_GROUPBOX_PROC.store(orig, Ordering::Relaxed);
+            }
+
             let mut inner_y = GROUP_TITLE_H;
             for (i, value) in items.iter().enumerate() {
                 let btn_style = match &group.kind {
@@ -210,6 +227,28 @@ pub fn run(config: ConfigModel) {
     }
 }
 
+unsafe extern "system" fn groupbox_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_CTLCOLORSTATIC => {
+                let hdc = wparam as HDC;
+                SetTextColor(hdc, 0x00FFFFFF);
+                SetBkMode(hdc, TRANSPARENT as i32);
+                BG_BRUSH.load(Ordering::Relaxed) as usize as *mut std::ffi::c_void as LRESULT
+            }
+            _ => {
+                let orig = ORIG_GROUPBOX_PROC.load(Ordering::Relaxed);
+                CallWindowProcW(std::mem::transmute(orig), hwnd, msg, wparam, lparam)
+            }
+        }
+    }
+}
+
 unsafe extern "system" fn window_proc(
     hwnd: HWND,
     msg: u32,
@@ -221,6 +260,13 @@ unsafe extern "system" fn window_proc(
             WM_DESTROY => {
                 PostQuitMessage(0);
                 0
+            }
+            // Paint GroupBox, RadioButton and Checkbox backgrounds to match the window
+            WM_CTLCOLORSTATIC => {
+                let hdc = wparam as HDC;
+                SetTextColor(hdc, 0x00FFFFFF);  // white text
+                SetBkMode(hdc, TRANSPARENT as i32);
+                BG_BRUSH.load(Ordering::Relaxed) as usize as *mut std::ffi::c_void as LRESULT
             }
             _ => DefWindowProcW(hwnd, msg, wparam, lparam),
         }

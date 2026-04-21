@@ -1,5 +1,6 @@
 mod config;
 mod mode_detector;
+mod ui;
 
 use config::loader::ConfigLoader;
 use mode_detector::{detect_mode, Mode};
@@ -10,7 +11,7 @@ fn main() {
     let mode = detect_mode();
 
     match mode {
-        Mode::Config => { println!("Open Config UI for Game: {}", config.game.title); }
+        Mode::Config => { ui::run(); }
         Mode::Apply => { println!("Applying conf for Game: {}", config.game.title); }
         Mode::Launch => { println!("Launch Game: {}", config.game.title); }
     }

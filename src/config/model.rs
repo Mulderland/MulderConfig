@@ -62,7 +62,9 @@ pub type WhenGroup = HashMap<String, String>;
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionRoot {
+    #[serde(default)]
     pub launch: Vec<LaunchAction>,
+    #[serde(default)]
     pub operations: Vec<OperationAction>,
 }
 

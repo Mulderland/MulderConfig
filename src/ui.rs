@@ -128,6 +128,7 @@ pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static st
 
     if has_addons {
         if let Some(addons) = &config.addons {
+            app.addon_combo.push(config.game.title.clone());
             for addon in addons {
                 app.addon_combo.push(addon.title.clone());
             }

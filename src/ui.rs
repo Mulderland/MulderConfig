@@ -5,13 +5,14 @@ use nwd::NwgUi;
 use nwg::NativeUi;
 use std::rc::Rc;
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use crate::{
     config::model::{ConfigModel, OptionGroupType, WhenGroup},
     config::when_resolver::{match_when, Selections, SelectionValue},
-    save::SaveData,
+    save::{SaveData, SaveValue, saver::SaveSaver},
 };
 
 // Layout constants (pixels)
@@ -48,6 +49,27 @@ fn is_config_complete(groups: &[Group]) -> bool {
         Group::Radios { items, .. } => items.iter().any(|i| i.ctrl.check_state() == nwg::RadioButtonState::Checked),
         Group::Checks { .. } => true,
     })
+}
+
+fn collect_selections_for_save(groups: &[Group]) -> HashMap<String, SaveValue> {
+    let mut map = HashMap::new();
+    for group in groups {
+        match group {
+            Group::Radios { name, items } => {
+                if let Some(item) = items.iter().find(|i| i.ctrl.check_state() == nwg::RadioButtonState::Checked) {
+                    map.insert(name.clone(), SaveValue::Single(item.value.clone()));
+                }
+            }
+            Group::Checks { name, items } => {
+                let checked: Vec<String> = items.iter()
+                    .filter(|i| i.ctrl.check_state() == nwg::CheckBoxState::Checked)
+                    .map(|i| i.value.clone())
+                    .collect();
+                map.insert(name.clone(), SaveValue::Multiple(checked));
+            }
+        }
+    }
+    map
 }
 
 fn apply_constraints(title: &str, groups: &[Group]) {
@@ -130,7 +152,7 @@ impl MulderApp {
     }
 }
 
-pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static str) {
+pub fn run(config: ConfigModel, save: Option<SaveData>, save_path: &'static str) {
     nwg::init().expect("Failed to init Native Windows GUI");
 
     let app = MulderApp::build_ui(Default::default()).expect("Failed to build UI");
@@ -248,11 +270,14 @@ pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static st
     let title_rc: Rc<RefCell<String>> = Rc::new(RefCell::new(config.game.title.clone()));
     let window_handle = app.window.handle.clone();
 
+    // Existing save data wrapped in Rc so the save handler can update it
+    let save_data: Rc<RefCell<SaveData>> = Rc::new(RefCell::new(save.unwrap_or_default()));
+
     let save_hwnd: isize = match app.save_button.handle { nwg::ControlHandle::Hwnd(h) => h as isize, _ => 0 };
     let apply_hwnd: isize = match app.apply_button.handle { nwg::ControlHandle::Hwnd(h) => h as isize, _ => 0 };
     let btn_handles = Rc::new((save_hwnd, apply_hwnd));
 
-    // Frame handlers: radio/checkbox clicks
+    // Frame handlers: radio/checkbox clicks (BN_CLICKED goes to direct parent = Frame)
     let _handlers: Vec<nwg::EventHandler> = frame_handles
         .iter()
         .map(|handle| {
@@ -269,37 +294,45 @@ pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static st
         })
         .collect();
 
-    // Combo handler: fires when addon selection changes.
-    // WM_COMMAND (CBN_SELCHANGE) goes to the parent window, so we subclass the window.
-    // CB_GETCURSEL = 0x0147 gives the selected index via SendMessageW.
+    let save_handle = app.save_button.handle.clone();
+
+    // Window-level handler: combo selection + save button click
     const CB_GETCURSEL: u32 = 0x0147;
-    let _combo_handler: Option<nwg::EventHandler> = if has_addons {
-        let mut titles: Vec<String> = vec![config.game.title.clone()];
-        if let Some(addons) = &config.addons {
-            titles.extend(addons.iter().map(|a| a.title.clone()));
-        }
-        let titles = Rc::new(titles);
-        let combo_hwnd: *mut std::ffi::c_void = match app.addon_combo.handle {
-            nwg::ControlHandle::Hwnd(h) => h as *mut std::ffi::c_void,
-            _ => std::ptr::null_mut(),
-        };
+    let combo_hwnd: *mut std::ffi::c_void = match app.addon_combo.handle {
+        nwg::ControlHandle::Hwnd(h) => h as *mut std::ffi::c_void,
+        _ => std::ptr::null_mut(),
+    };
+    let mut addon_titles: Vec<String> = vec![config.game.title.clone()];
+    if let Some(addons) = &config.addons {
+        addon_titles.extend(addons.iter().map(|a| a.title.clone()));
+    }
+    let addon_titles = Rc::new(addon_titles);
+    {
         let gc = Rc::clone(&groups);
         let tc = Rc::clone(&title_rc);
         let bh = Rc::clone(&btn_handles);
-        Some(nwg::bind_event_handler(&window_handle, &window_handle, move |evt, _, _| {
+        let sd = Rc::clone(&save_data);
+        let at = Rc::clone(&addon_titles);
+        let _window_handler = nwg::bind_event_handler(&window_handle, &window_handle, move |evt, _, handle| {
             if evt == nwg::Event::OnComboxBoxSelection {
                 let idx = unsafe { SendMessageW(combo_hwnd, CB_GETCURSEL, 0, 0) } as usize;
-                if idx < titles.len() {
-                    *tc.borrow_mut() = titles[idx].clone();
+                if idx < at.len() {
+                    *tc.borrow_mut() = at[idx].clone();
                 }
                 apply_constraints(&tc.borrow(), &gc.borrow());
                 let ok = i32::from(is_config_complete(&gc.borrow()));
                 unsafe { EnableWindow(bh.0 as _, ok); EnableWindow(bh.1 as _, ok); }
             }
-        }))
-    } else {
-        None
-    };
+            if evt == nwg::Event::OnButtonClick && handle == save_handle {
+                let selections = collect_selections_for_save(&gc.borrow());
+                sd.borrow_mut().insert(tc.borrow().clone(), selections);
+                if let Err(e) = SaveSaver::save(save_path, &sd.borrow()) {
+                    nwg::simple_message("Save error", &e);
+                }
+            }
+        });
+        std::mem::forget(_window_handler);
+    }
 
     // Apply constraints and set initial button state
     apply_constraints(&title_rc.borrow(), &groups.borrow());

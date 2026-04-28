@@ -328,6 +328,8 @@ pub fn run(config: ConfigModel, save: Option<SaveData>, save_path: &'static str)
                 sd.borrow_mut().insert(tc.borrow().clone(), selections);
                 if let Err(e) = SaveSaver::save(save_path, &sd.borrow()) {
                     nwg::simple_message("Save error", &e);
+                } else {
+                    nwg::simple_message("Saved", "Configuration saved successfully.");
                 }
             }
         });

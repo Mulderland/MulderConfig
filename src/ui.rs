@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::cell::RefCell;
 
 use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use crate::{
     config::model::{ConfigModel, OptionGroupType, WhenGroup},
     config::when_resolver::{match_when, Selections, SelectionValue},
@@ -40,6 +41,13 @@ struct CheckItem {
 enum Group {
     Radios { name: String, items: Vec<RadioItem> },
     Checks { name: String, items: Vec<CheckItem> },
+}
+
+fn is_config_complete(groups: &[Group]) -> bool {
+    groups.iter().all(|g| match g {
+        Group::Radios { items, .. } => items.iter().any(|i| i.ctrl.check_state() == nwg::RadioButtonState::Checked),
+        Group::Checks { .. } => true,
+    })
 }
 
 fn apply_constraints(title: &str, groups: &[Group]) {
@@ -240,15 +248,22 @@ pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static st
     let title_rc: Rc<RefCell<String>> = Rc::new(RefCell::new(config.game.title.clone()));
     let window_handle = app.window.handle.clone();
 
+    let save_hwnd: isize = match app.save_button.handle { nwg::ControlHandle::Hwnd(h) => h as isize, _ => 0 };
+    let apply_hwnd: isize = match app.apply_button.handle { nwg::ControlHandle::Hwnd(h) => h as isize, _ => 0 };
+    let btn_handles = Rc::new((save_hwnd, apply_hwnd));
+
     // Frame handlers: radio/checkbox clicks
     let _handlers: Vec<nwg::EventHandler> = frame_handles
         .iter()
         .map(|handle| {
             let gc = Rc::clone(&groups);
             let tc = Rc::clone(&title_rc);
+            let bh = Rc::clone(&btn_handles);
             nwg::bind_event_handler(handle, &window_handle, move |evt, _, _| {
                 if evt == nwg::Event::OnButtonClick {
                     apply_constraints(&tc.borrow(), &gc.borrow());
+                    let ok = i32::from(is_config_complete(&gc.borrow()));
+                    unsafe { EnableWindow(bh.0 as _, ok); EnableWindow(bh.1 as _, ok); }
                 }
             })
         })
@@ -270,6 +285,7 @@ pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static st
         };
         let gc = Rc::clone(&groups);
         let tc = Rc::clone(&title_rc);
+        let bh = Rc::clone(&btn_handles);
         Some(nwg::bind_event_handler(&window_handle, &window_handle, move |evt, _, _| {
             if evt == nwg::Event::OnComboxBoxSelection {
                 let idx = unsafe { SendMessageW(combo_hwnd, CB_GETCURSEL, 0, 0) } as usize;
@@ -277,14 +293,18 @@ pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static st
                     *tc.borrow_mut() = titles[idx].clone();
                 }
                 apply_constraints(&tc.borrow(), &gc.borrow());
+                let ok = i32::from(is_config_complete(&gc.borrow()));
+                unsafe { EnableWindow(bh.0 as _, ok); EnableWindow(bh.1 as _, ok); }
             }
         }))
     } else {
         None
     };
 
-    // Apply constraints once for the initial state
+    // Apply constraints and set initial button state
     apply_constraints(&title_rc.borrow(), &groups.borrow());
+    let ok = i32::from(is_config_complete(&groups.borrow()));
+    unsafe { EnableWindow(save_hwnd as _, ok); EnableWindow(apply_hwnd as _, ok); }
 
     // --- Save / Apply buttons at the bottom ---
     let btn_w = (WINDOW_W - MARGIN * 3) / 2;

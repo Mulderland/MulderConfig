@@ -3,9 +3,12 @@ extern crate native_windows_derive as nwd;
 
 use nwd::NwgUi;
 use nwg::NativeUi;
+use std::rc::Rc;
+use std::cell::RefCell;
 
 use crate::{
-    config::model::{ConfigModel, OptionGroupType},
+    config::model::{ConfigModel, OptionGroupType, WhenGroup},
+    config::when_resolver::{match_when, Selections, SelectionValue},
     save::SaveData,
 };
 
@@ -18,6 +21,66 @@ const ITEM_H: i32 = 22;
 const GROUP_PADDING: i32 = 6;  // bottom padding inside frame
 const GROUP_GAP: i32 = 5;      // gap between groups
 const BTN_H: i32 = 35;
+
+// --- Runtime data for dynamic controls ---
+
+struct RadioItem {
+    value: String,
+    disabled_when: Option<Vec<WhenGroup>>,
+    ctrl: nwg::RadioButton,
+}
+
+struct CheckItem {
+    value: String,
+    disabled_when: Option<Vec<WhenGroup>>,
+    ctrl: nwg::CheckBox,
+}
+
+enum Group {
+    Radios { name: String, items: Vec<RadioItem> },
+    Checks { name: String, items: Vec<CheckItem> },
+}
+
+fn apply_constraints(groups: &[Group]) {
+    // 1. Build current selections from control states
+    let mut selections: Selections = Selections::new();
+    for group in groups {
+        match group {
+            Group::Radios { name, items } => {
+                if let Some(item) = items.iter().find(|i| i.ctrl.check_state() == nwg::RadioButtonState::Checked) {
+                    selections.insert(name.clone(), SelectionValue::Single(item.value.clone()));
+                }
+            }
+            Group::Checks { name, items } => {
+                let checked: Vec<String> = items.iter()
+                    .filter(|i| i.ctrl.check_state() == nwg::CheckBoxState::Checked)
+                    .map(|i| i.value.clone())
+                    .collect();
+                selections.insert(name.clone(), SelectionValue::Multiple(checked));
+            }
+        }
+    }
+
+    // 2. Apply disabled_when to each item
+    for group in groups {
+        match group {
+            Group::Radios { items, .. } => {
+                for item in items {
+                    if let Some(when) = &item.disabled_when {
+                        item.ctrl.set_enabled(!match_when(when, &selections));
+                    }
+                }
+            }
+            Group::Checks { items, .. } => {
+                for item in items {
+                    if let Some(when) = &item.disabled_when {
+                        item.ctrl.set_enabled(!match_when(when, &selections));
+                    }
+                }
+            }
+        }
+    }
+}
 
 #[derive(Default, NwgUi)]
 pub struct MulderApp {
@@ -71,15 +134,16 @@ pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static st
         app.addon_combo.set_visible(false);
     }
 
-    // --- Option groups (built dynamically; kept alive until dispatch ends) ---
-    // Each group = a bordered Frame + a Label title inside + radio/checkbox items inside.
-    // Parenting items to the Frame gives independent radio-button groups automatically.
+    // --- Option groups ---
+    // Controls are stored inside an Rc<RefCell<>> so the event handler closures
+    // (which must be 'static) can hold a shared reference to them.
+    let groups: Rc<RefCell<Vec<Group>>> = Rc::new(RefCell::new(Vec::new()));
+
+    // Non-item controls kept alive separately (frames + labels have no event logic)
     let mut frames: Vec<nwg::Frame> = Vec::new();
     let mut group_titles: Vec<nwg::Label> = Vec::new();
-    let mut all_radios: Vec<Vec<nwg::RadioButton>> = Vec::new();
-    let mut all_checkboxes: Vec<Vec<nwg::CheckBox>> = Vec::new();
 
-    let inner_w = WINDOW_W - MARGIN * 2 - 8; // usable width inside the frame
+    let inner_w = WINDOW_W - MARGIN * 2 - 8;
 
     for group_def in &config.option_groups {
         let item_count = match &group_def.kind {
@@ -111,7 +175,7 @@ pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static st
 
         match &group_def.kind {
             OptionGroupType::RadioGroup => {
-                let mut row: Vec<nwg::RadioButton> = Vec::new();
+                let mut items: Vec<RadioItem> = Vec::new();
                 for def in group_def.radios.as_deref().unwrap_or(&[]) {
                     let mut radio = nwg::RadioButton::default();
                     nwg::RadioButton::builder()
@@ -122,13 +186,16 @@ pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static st
                         .build(&mut radio)
                         .expect("Failed to build RadioButton");
                     item_y += ITEM_H;
-                    row.push(radio);
+                    items.push(RadioItem {
+                        value: def.value.clone(),
+                        disabled_when: def.disabled_when.clone(),
+                        ctrl: radio,
+                    });
                 }
-                all_radios.push(row);
-                all_checkboxes.push(Vec::new());
+                groups.borrow_mut().push(Group::Radios { name: group_def.name.clone(), items });
             }
             OptionGroupType::CheckboxGroup => {
-                let mut row: Vec<nwg::CheckBox> = Vec::new();
+                let mut items: Vec<CheckItem> = Vec::new();
                 for def in group_def.checkboxes.as_deref().unwrap_or(&[]) {
                     let mut cb = nwg::CheckBox::default();
                     nwg::CheckBox::builder()
@@ -139,10 +206,13 @@ pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static st
                         .build(&mut cb)
                         .expect("Failed to build CheckBox");
                     item_y += ITEM_H;
-                    row.push(cb);
+                    items.push(CheckItem {
+                        value: def.value.clone(),
+                        disabled_when: def.disabled_when.clone(),
+                        ctrl: cb,
+                    });
                 }
-                all_checkboxes.push(row);
-                all_radios.push(Vec::new());
+                groups.borrow_mut().push(Group::Checks { name: group_def.name.clone(), items });
             }
         }
 
@@ -150,6 +220,27 @@ pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static st
         group_titles.push(title);
         frames.push(frame);
     }
+
+    // --- Bind event handlers ---
+    // WM_COMMAND (BN_CLICKED) goes from each radio/checkbox to its direct parent (the Frame).
+    // So we subclass each Frame, not the individual controls.
+    let frame_handles: Vec<nwg::ControlHandle> = frames.iter().map(|f| f.handle.clone()).collect();
+
+    let window_handle = app.window.handle.clone();
+    let _handlers: Vec<nwg::EventHandler> = frame_handles
+        .iter()
+        .map(|handle| {
+            let gc = Rc::clone(&groups);
+            nwg::bind_event_handler(handle, &window_handle, move |evt, _, _| {
+                if evt == nwg::Event::OnButtonClick {
+                    apply_constraints(&gc.borrow());
+                }
+            })
+        })
+        .collect();
+
+    // Apply constraints once for the initial state
+    apply_constraints(&groups.borrow());
 
     // --- Save / Apply buttons at the bottom ---
     let btn_w = (WINDOW_W - MARGIN * 3) / 2;

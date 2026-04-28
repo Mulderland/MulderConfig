@@ -74,7 +74,11 @@ fn apply_constraints(groups: &[Group]) {
             Group::Checks { items, .. } => {
                 for item in items {
                     if let Some(when) = &item.disabled_when {
-                        item.ctrl.set_enabled(!match_when(when, &selections));
+                        let should_disable = match_when(when, &selections);
+                        item.ctrl.set_enabled(!should_disable);
+                        if should_disable {
+                            item.ctrl.set_check_state(nwg::CheckBoxState::Unchecked);
+                        }
                     }
                 }
             }

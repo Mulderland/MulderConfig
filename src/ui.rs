@@ -44,6 +44,45 @@ enum Group {
     Checks { name: String, items: Vec<CheckItem> },
 }
 
+fn load_saved_state(title: &str, save_data: &SaveData, groups: &[Group]) {
+    let saved = save_data.get(title);
+    for group in groups {
+        match group {
+            Group::Radios { name, items } => {
+                for item in items {
+                    item.ctrl.set_check_state(nwg::RadioButtonState::Unchecked);
+                }
+                if let Some(SaveValue::Single(val)) = saved.and_then(|s| s.get(name)) {
+                    for item in items {
+                        if item.value.eq_ignore_ascii_case(val) {
+                            item.ctrl.set_check_state(nwg::RadioButtonState::Checked);
+                            break;
+                        }
+                    }
+                }
+            }
+            Group::Checks { name, items } => {
+                let checked_vals: Vec<&str> = saved
+                    .and_then(|s| s.get(name))
+                    .and_then(|v| if let SaveValue::Multiple(list) = v {
+                        Some(list.iter().map(|s| s.as_str()).collect())
+                    } else {
+                        None
+                    })
+                    .unwrap_or_default();
+                for item in items {
+                    let state = if checked_vals.iter().any(|v| v.eq_ignore_ascii_case(&item.value)) {
+                        nwg::CheckBoxState::Checked
+                    } else {
+                        nwg::CheckBoxState::Unchecked
+                    };
+                    item.ctrl.set_check_state(state);
+                }
+            }
+        }
+    }
+}
+
 fn is_config_complete(groups: &[Group]) -> bool {
     groups.iter().all(|g| match g {
         Group::Radios { items, .. } => items.iter().any(|i| i.ctrl.check_state() == nwg::RadioButtonState::Checked),
@@ -319,6 +358,7 @@ pub fn run(config: ConfigModel, save: Option<SaveData>, save_path: &'static str)
                 if idx < at.len() {
                     *tc.borrow_mut() = at[idx].clone();
                 }
+                load_saved_state(&tc.borrow(), &sd.borrow(), &gc.borrow());
                 apply_constraints(&tc.borrow(), &gc.borrow());
                 let ok = i32::from(is_config_complete(&gc.borrow()));
                 unsafe { EnableWindow(bh.0 as _, ok); EnableWindow(bh.1 as _, ok); }
@@ -337,6 +377,7 @@ pub fn run(config: ConfigModel, save: Option<SaveData>, save_path: &'static str)
     }
 
     // Apply constraints and set initial button state
+    load_saved_state(&title_rc.borrow(), &save_data.borrow(), &groups.borrow());
     apply_constraints(&title_rc.borrow(), &groups.borrow());
     let ok = i32::from(is_config_complete(&groups.borrow()));
     unsafe { EnableWindow(save_hwnd as _, ok); EnableWindow(apply_hwnd as _, ok); }

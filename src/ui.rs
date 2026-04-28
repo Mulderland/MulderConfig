@@ -6,6 +6,7 @@ use nwg::NativeUi;
 use std::rc::Rc;
 use std::cell::RefCell;
 
+use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
 use crate::{
     config::model::{ConfigModel, OptionGroupType, WhenGroup},
     config::when_resolver::{match_when, Selections, SelectionValue},
@@ -41,9 +42,10 @@ enum Group {
     Checks { name: String, items: Vec<CheckItem> },
 }
 
-fn apply_constraints(groups: &[Group]) {
+fn apply_constraints(title: &str, groups: &[Group]) {
     // 1. Build current selections from control states
     let mut selections: Selections = Selections::new();
+    selections.insert("Title".to_string(), SelectionValue::Single(title.to_string()));
     for group in groups {
         match group {
             Group::Radios { name, items } => {
@@ -231,21 +233,54 @@ pub fn run(config: ConfigModel, _save: Option<SaveData>, _save_path: &'static st
     // So we subclass each Frame, not the individual controls.
     let frame_handles: Vec<nwg::ControlHandle> = frames.iter().map(|f| f.handle.clone()).collect();
 
+    let title_rc: Rc<RefCell<String>> = Rc::new(RefCell::new(config.game.title.clone()));
     let window_handle = app.window.handle.clone();
+
+    // Frame handlers: radio/checkbox clicks
     let _handlers: Vec<nwg::EventHandler> = frame_handles
         .iter()
         .map(|handle| {
             let gc = Rc::clone(&groups);
+            let tc = Rc::clone(&title_rc);
             nwg::bind_event_handler(handle, &window_handle, move |evt, _, _| {
                 if evt == nwg::Event::OnButtonClick {
-                    apply_constraints(&gc.borrow());
+                    apply_constraints(&tc.borrow(), &gc.borrow());
                 }
             })
         })
         .collect();
 
+    // Combo handler: fires when addon selection changes.
+    // WM_COMMAND (CBN_SELCHANGE) goes to the parent window, so we subclass the window.
+    // CB_GETCURSEL = 0x0147 gives the selected index via SendMessageW.
+    const CB_GETCURSEL: u32 = 0x0147;
+    let _combo_handler: Option<nwg::EventHandler> = if has_addons {
+        let mut titles: Vec<String> = vec![config.game.title.clone()];
+        if let Some(addons) = &config.addons {
+            titles.extend(addons.iter().map(|a| a.title.clone()));
+        }
+        let titles = Rc::new(titles);
+        let combo_hwnd: *mut std::ffi::c_void = match app.addon_combo.handle {
+            nwg::ControlHandle::Hwnd(h) => h as *mut std::ffi::c_void,
+            _ => std::ptr::null_mut(),
+        };
+        let gc = Rc::clone(&groups);
+        let tc = Rc::clone(&title_rc);
+        Some(nwg::bind_event_handler(&window_handle, &window_handle, move |evt, _, _| {
+            if evt == nwg::Event::OnComboxBoxSelection {
+                let idx = unsafe { SendMessageW(combo_hwnd, CB_GETCURSEL, 0, 0) } as usize;
+                if idx < titles.len() {
+                    *tc.borrow_mut() = titles[idx].clone();
+                }
+                apply_constraints(&tc.borrow(), &gc.borrow());
+            }
+        }))
+    } else {
+        None
+    };
+
     // Apply constraints once for the initial state
-    apply_constraints(&groups.borrow());
+    apply_constraints(&title_rc.borrow(), &groups.borrow());
 
     // --- Save / Apply buttons at the bottom ---
     let btn_w = (WINDOW_W - MARGIN * 3) / 2;

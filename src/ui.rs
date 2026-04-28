@@ -7,6 +7,8 @@ use windows_sys::{
 
 use crate::config::model::{ConfigModel, OptionGroup, OptionGroupType};
 use crate::config::when_resolver::{match_when, SelectionValue, Selections};
+use crate::save::{SaveData, SaveValue};
+use crate::save::saver::SaveSaver;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -28,6 +30,8 @@ const BTN_SAVE_W: i32 = 95;
 const GROUP_TITLE_H: i32 = 22;
 const ITEM_H: i32 = 24;
 const GROUP_PAD_BOTTOM: i32 = 8;
+
+const ID_BTN_SAVE: usize = 1;
 const GROUP_GAP: i32 = 8;
 
 // Toolbar positions (right-aligned)
@@ -63,6 +67,9 @@ struct AppState {
     radio_hwnds: HashMap<String, Vec<(String, HWND)>>,
     /// group_name -> [(value, hwnd)]
     checkbox_hwnds: HashMap<String, Vec<(String, HWND)>>,
+    save_path: &'static str,
+    hwnd_save: HWND,
+    hwnd_apply: HWND,
 }
 
 impl AppState {
@@ -91,6 +98,45 @@ impl AppState {
             }
         }
         sel
+    }
+
+    fn is_complete(&self) -> bool {
+        unsafe {
+            for group in &self.config.option_groups {
+                if matches!(group.kind, OptionGroupType::RadioGroup) {
+                    if let Some(items) = self.radio_hwnds.get(&group.name) {
+                        let is_enabled = |h: &HWND| {
+                            GetWindowLongPtrW(*h, GWL_STYLE) & WS_DISABLED as isize == 0
+                        };
+                        let any_checked = items.iter().any(|(_, h)| {
+                            is_enabled(h) && SendMessageW(*h, BM_GETCHECK, 0, 0) == 1
+                        });
+                        let all_disabled = items.iter().all(|(_, h)| !is_enabled(h));
+                        if !any_checked && !all_disabled {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    fn save_to_disk(&self) {
+        let sel = self.collect_selections();
+        let mut game_save: HashMap<String, SaveValue> = HashMap::new();
+        for (group_name, val) in sel {
+            let save_val = match val {
+                SelectionValue::Single(s) => SaveValue::Single(s),
+                SelectionValue::Multiple(v) => SaveValue::Multiple(v),
+            };
+            game_save.insert(group_name, save_val);
+        }
+        let mut data = SaveData::new();
+        data.insert(self.config.game.title.clone(), game_save);
+        if let Err(e) = SaveSaver::save(self.save_path, &data) {
+            crate::error::fatal(&format!("Failed to save:\n{e}"));
+        }
     }
 
     unsafe fn apply_when_constraints(&self) {
@@ -131,6 +177,8 @@ impl AppState {
             }
         }
         } // unsafe
+        unsafe { set_enabled(self.hwnd_save, self.is_complete()); }
+        unsafe { set_enabled(self.hwnd_apply, self.is_complete()); }
     }
 }
 
@@ -141,7 +189,7 @@ fn item_count(group: &OptionGroup) -> usize {
     }
 }
 
-pub fn run(config: ConfigModel) {
+pub fn run(config: ConfigModel, save: Option<SaveData>, save_path: &'static str) {
     unsafe {
         let h_instance = GetModuleHandleW(std::ptr::null());
 
@@ -229,7 +277,7 @@ pub fn run(config: ConfigModel) {
             save_label.as_ptr(),
             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON as u32,
             BTN_SAVE_X, MARGIN, BTN_SAVE_W, CTRL_H,
-            hwnd, std::ptr::null_mut(), h_instance, std::ptr::null(),
+            hwnd, ID_BTN_SAVE as _, h_instance, std::ptr::null(),
         );
         SendMessageW(hwnd_save, WM_SETFONT, font, 1);
 
@@ -317,8 +365,32 @@ pub fn run(config: ConfigModel) {
             y_pos += group_h + GROUP_GAP;
         }
 
+        // Restore saved selections if a save file was loaded
+        if let Some(ref save_data) = save {
+            if let Some(game_save) = save_data.get(&config.game.title) {
+                for (group_name, value) in game_save {
+                    match value {
+                        SaveValue::Single(val) => {
+                            if let Some(items) = radio_hwnds.get(group_name) {
+                                for (item_val, hwnd) in items {
+                                    SendMessageW(*hwnd, BM_SETCHECK, (item_val == val) as usize, 0);
+                                }
+                            }
+                        }
+                        SaveValue::Multiple(vals) => {
+                            if let Some(items) = checkbox_hwnds.get(group_name) {
+                                for (item_val, hwnd) in items {
+                                    SendMessageW(*hwnd, BM_SETCHECK, vals.contains(item_val) as usize, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Store app state on the window for use in window_proc
-        let state = Box::new(AppState { config, radio_hwnds, checkbox_hwnds });
+        let state = Box::new(AppState { config, radio_hwnds, checkbox_hwnds, save_path, hwnd_save, hwnd_apply });
         let state_ptr = Box::into_raw(state);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
         // Apply initial disabled_when constraints
@@ -370,9 +442,11 @@ unsafe extern "system" fn window_proc(
     unsafe {
         match msg {
             WM_COMMAND => {
-                // Re-evaluate disabled_when after any button click
                 let state_ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut AppState;
                 if !state_ptr.is_null() {
+                    if wparam & 0xFFFF == ID_BTN_SAVE {
+                        (*state_ptr).save_to_disk();
+                    }
                     (*state_ptr).apply_when_constraints();
                 }
                 0

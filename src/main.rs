@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod addon_detector;
+mod apply;
 mod config;
 mod context;
 mod mode_detector;
@@ -54,7 +55,7 @@ fn main() {
 
     match mode {
         Mode::Config => { ui::run(ctx); }
-        Mode::Apply => { println!("Applying conf for Game: {}", ctx.config.game.title); }
-        Mode::Launch => { println!("Launch Game: {}", ctx.config.game.title); }
+        Mode::Apply => { apply::apply(&ctx); }
+        Mode::Launch => { apply::launch(&ctx); }
     }
 }

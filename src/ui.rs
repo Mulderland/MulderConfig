@@ -123,6 +123,7 @@ pub fn run(ctx: AppContext) {
         .collect();
 
     let save_handle = app.save_button.handle.clone();
+    let apply_handle = app.apply_button.handle.clone();
 
     // Window-level handler: combo selection + save button click
     const CB_GETCURSEL: u32 = 0x0147;
@@ -156,6 +157,9 @@ pub fn run(ctx: AppContext) {
                 } else {
                     nwg::simple_message("Saved", "Configuration saved successfully.");
                 }
+            }
+            if evt == nwg::Event::OnButtonClick && handle == apply_handle {
+                crate::apply::apply(&cx.borrow());
             }
         });
         std::mem::forget(_window_handler);

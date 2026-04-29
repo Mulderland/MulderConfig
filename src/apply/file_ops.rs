@@ -1,0 +1,239 @@
+use std::path::{Path, PathBuf};
+
+use crate::config::model::OperationAction;
+use crate::config::when_resolver::{match_when, Selections};
+
+pub fn execute_operations(operations: &[OperationAction], selected: &Selections) {
+    for action in operations {
+        if let Some(when) = &action.when {
+            if !match_when(when, selected) {
+                continue;
+            }
+        }
+        let result = match action.operation.to_lowercase().as_str() {
+            "setreadonly"   => exec_set_readonly(action, true),
+            "removereadonly" => exec_set_readonly(action, false),
+            "rename" | "move" => exec_move(action),
+            "copy"          => exec_copy(action),
+            "delete"        => exec_delete(action),
+            "replaceline"   => exec_replace_line(action),
+            "removeline"    => exec_remove_line(action),
+            "replacetext"   => exec_replace_text(action),
+            other => Err(format!("Unknown operation: {other}")),
+        };
+        if let Err(e) = result {
+            crate::ui::error::warn(&format!("Operation '{}' failed:\n{e}", action.operation));
+        }
+    }
+}
+
+// ── Path helpers ─────────────────────────────────────────────────────────────
+
+fn exe_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// Expands %VAR% style environment variables and resolves the path.
+/// Relative paths are resolved against the exe directory.
+fn resolve_path(path: &str) -> PathBuf {
+    let expanded = expand_env_vars(path);
+    let p = Path::new(&expanded);
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        exe_dir().join(p)
+    }
+}
+
+fn expand_env_vars(s: &str) -> String {
+    let mut result = String::new();
+    let mut rest = s;
+    while let Some(start) = rest.find('%') {
+        result.push_str(&rest[..start]);
+        rest = &rest[start + 1..];
+        if let Some(end) = rest.find('%') {
+            let var_name = &rest[..end];
+            match std::env::var(var_name) {
+                Ok(val) => result.push_str(&val),
+                Err(_) => {
+                    result.push('%');
+                    result.push_str(var_name);
+                    result.push('%');
+                }
+            }
+            rest = &rest[end + 1..];
+        } else {
+            result.push('%');
+        }
+    }
+    result.push_str(rest);
+    result
+}
+
+fn resolve_files(files: &Option<Vec<String>>) -> Vec<PathBuf> {
+    let Some(list) = files else { return Vec::new(); };
+    let mut out = Vec::new();
+    for f in list {
+        if f.is_empty() { continue; }
+        let p = resolve_path(f);
+        if p.exists() {
+            out.push(p);
+        } else {
+            crate::ui::error::warn(&format!("File not found: {}", p.display()));
+        }
+    }
+    out
+}
+
+// ── Operations ────────────────────────────────────────────────────────────────
+
+fn exec_set_readonly(action: &OperationAction, read_only: bool) -> Result<(), String> {
+    let files = action.files.as_ref()
+        .filter(|v| !v.is_empty())
+        .ok_or("Missing 'files' for setReadOnly/removeReadOnly.")?;
+    for f in files {
+        if f.is_empty() { continue; }
+        let p = resolve_path(f);
+        if !p.exists() { continue; } // idempotent
+        let meta = std::fs::metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+        let mut perms = meta.permissions();
+        perms.set_readonly(read_only);
+        std::fs::set_permissions(&p, perms).map_err(|e| format!("{}: {e}", p.display()))?;
+    }
+    Ok(())
+}
+
+fn exec_move(action: &OperationAction) -> Result<(), String> {
+    let src = action.source.as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing 'source' for rename/move.")?;
+    let dst = action.target.as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing 'target' for rename/move.")?;
+    let src = resolve_path(src);
+    let dst = resolve_path(dst);
+    if !src.exists() { return Ok(()); } // idempotent
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{e}"))?;
+    }
+    // Remove existing destination
+    if dst.is_file() { std::fs::remove_file(&dst).map_err(|e| format!("{e}"))?; }
+    else if dst.is_dir() { std::fs::remove_dir_all(&dst).map_err(|e| format!("{e}"))?; }
+    std::fs::rename(&src, &dst).map_err(|e| format!("{e}"))
+}
+
+fn exec_copy(action: &OperationAction) -> Result<(), String> {
+    let src = action.source.as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing 'source' for copy.")?;
+    let dst = action.target.as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing 'target' for copy.")?;
+    let src = resolve_path(src);
+    let dst = resolve_path(dst);
+    if !src.exists() { return Ok(()); } // idempotent
+    std::fs::copy(&src, &dst)
+        .map(|_| ())
+        .map_err(|e| format!("{e}"))
+}
+
+fn exec_delete(action: &OperationAction) -> Result<(), String> {
+    let src = action.source.as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing 'source' for delete.")?;
+    let p = resolve_path(src);
+    if p.exists() {
+        std::fs::remove_file(&p).map_err(|e| format!("{e}"))?;
+    }
+    Ok(())
+}
+
+fn exec_replace_line(action: &OperationAction) -> Result<(), String> {
+    let pattern = action.pattern.as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing 'pattern' for replaceLine.")?;
+    let replacement = action.replacement.as_deref()
+        .ok_or("Missing 'replacement' for replaceLine.")?;
+    let pattern_lower = pattern.to_lowercase();
+    let replacement_str = unescape(replacement);
+    let replacement_lines: Vec<&str> = replacement_str
+        .split('\n')
+        .filter(|l| !l.is_empty())
+        .collect();
+    for path in resolve_files(&action.files) {
+        filter_lines_in_file(&path, &pattern_lower, &replacement_lines)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn exec_remove_line(action: &OperationAction) -> Result<(), String> {
+    let pattern = action.pattern.as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or("Missing 'pattern' for removeLine.")?;
+    let pattern_lower = pattern.to_lowercase();
+    for path in resolve_files(&action.files) {
+        filter_lines_in_file(&path, &pattern_lower, &[])
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn exec_replace_text(action: &OperationAction) -> Result<(), String> {
+    let search = action.search.as_deref()
+        .ok_or("Missing 'search' for replaceText.")?;
+    let replacement = action.replacement.as_deref()
+        .ok_or("Missing 'replacement' for replaceText.")?;
+    for path in resolve_files(&action.files) {
+        let content = std::fs::read_to_string(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let new_content = content.replace(search, replacement);
+        if new_content != content {
+            std::fs::write(&path, new_content)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+// ── File helpers ──────────────────────────────────────────────────────────────
+
+fn filter_lines_in_file(path: &Path, pattern_lower: &str, replacement_lines: &[&str]) -> Result<(), String> {
+    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut modified = false;
+    let mut new_lines: Vec<&str> = Vec::new();
+    for line in content.lines() {
+        if line.to_lowercase().contains(pattern_lower) {
+            modified = true;
+            new_lines.extend_from_slice(replacement_lines);
+        } else {
+            new_lines.push(line);
+        }
+    }
+    if modified {
+        std::fs::write(path, new_lines.join("\n")).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn unescape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some(other) => { out.push('\\'); out.push(other); }
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}

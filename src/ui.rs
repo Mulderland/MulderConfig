@@ -7,7 +7,8 @@ use std::rc::Rc;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, LoadIconW, WM_SETICON};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use crate::{
     context::AppContext,
@@ -187,6 +188,17 @@ pub fn run(ctx: AppContext) {
 
     let app = MulderApp::build_ui(Default::default()).expect("Failed to build UI");
     app.window.set_text(&ctx.config.game.title);
+
+    // Apply embedded app icon (resource ID 1, set by build.rs/winres) to the window
+    if let nwg::ControlHandle::Hwnd(hwnd) = app.window.handle {
+        let hicon = unsafe { LoadIconW(GetModuleHandleW(std::ptr::null()), 1 as *const u16) };
+        if !hicon.is_null() {
+            unsafe {
+                SendMessageW(hwnd as _, WM_SETICON, 1, hicon as _); // ICON_BIG
+                SendMessageW(hwnd as _, WM_SETICON, 0, hicon as _); // ICON_SMALL
+            }
+        }
+    }
 
     // --- Addon combo ---
     let has_addons = ctx.config.addons.as_ref().map_or(false, |a| !a.is_empty());

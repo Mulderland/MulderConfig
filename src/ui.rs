@@ -170,23 +170,15 @@ pub struct MulderApp {
     addon_combo: nwg::ComboBox<String>,
 
     #[nwg_control(text: "Save", size: (195, 35), position: (10, 45))]
-    #[nwg_events(OnButtonClick: [MulderApp::on_save])]
     save_button: nwg::Button,
 
     #[nwg_control(text: "Apply", size: (195, 35), position: (215, 45))]
-    #[nwg_events(OnButtonClick: [MulderApp::on_apply])]
     apply_button: nwg::Button,
 }
 
 impl MulderApp {
     fn on_close(&self) {
         nwg::stop_thread_dispatch();
-    }
-    fn on_save(&self) {
-        // TODO
-    }
-    fn on_apply(&self) {
-        // TODO
     }
 }
 

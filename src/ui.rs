@@ -3,6 +3,7 @@ extern crate native_windows_derive as nwd;
 
 pub mod controls;
 pub mod chrome;
+pub mod error;
 use controls::{RadioItem, CheckItem, Group, load_saved_state, is_config_complete, collect_selections_for_save, apply_constraints};
 
 use nwd::NwgUi;

@@ -3,7 +3,6 @@
 mod addon_detector;
 mod config;
 mod context;
-mod error;
 mod mode_detector;
 mod save;
 mod ui;
@@ -11,7 +10,7 @@ mod ui;
 use addon_detector::detect_addon;
 use config::loader::ConfigLoader;
 use context::AppContext;
-use error::{ask_delete_save, fatal};
+use ui::error::{ask_delete_save, fatal};
 use mode_detector::{detect_mode, Mode};
 use save::loader::SaveLoader;
 use save::validator::SaveValidator;

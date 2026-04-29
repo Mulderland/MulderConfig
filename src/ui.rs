@@ -7,9 +7,12 @@ use std::rc::Rc;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, LoadIconW, WM_SETICON};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, GetSystemMetrics, GetClientRect, GetClassNameW, SystemParametersInfoW, NONCLIENTMETRICSW, SM_CXSCREEN, SM_CYSCREEN, LoadIconW, WM_SETICON};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
+use windows_sys::Win32::UI::Controls::SetWindowTheme;
+use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, CreateFontIndirectW, SetTextColor, SetBkMode, FillRect};
+use windows_sys::Win32::Foundation::RECT;
 use crate::{
     context::AppContext,
     config::model::{OptionGroupType, WhenGroup},
@@ -26,6 +29,18 @@ const ITEM_H: i32 = 22;
 const GROUP_PADDING: i32 = 6;  // bottom padding inside frame
 const GROUP_GAP: i32 = 5;      // gap between groups
 const BTN_H: i32 = 35;
+
+// Color scheme (Steam-like)
+const COLOR_BG: u32      = 0x002E2825; // #25282E
+const COLOR_BG_DARK: u32 = 0x002E2623; // #23262E
+const COLOR_BG_LIGHT: u32 = 0x003F3530; // #30353F
+const COLOR_TEXT_TITLES: u32 = 0x00DFDED1; // #D1DEDF  — group titles
+const COLOR_TEXT_LABELS: u32 = 0x00EDECEC; // #ECECED  — radio/checkbox labels
+
+const WM_ERASEBKGND: u32    = 0x0014;
+const WM_CTLCOLORSTATIC: u32 = 0x0138;
+const WM_SETFONT: u32        = 0x0030;
+const SPI_GETNONCLIENTMETRICS: u32 = 0x0029;
 
 // --- Runtime data for dynamic controls ---
 
@@ -186,6 +201,17 @@ impl MulderApp {
 pub fn run(ctx: AppContext) {
     nwg::init().expect("Failed to init Native Windows GUI");
 
+    // Build normal + bold system fonts (Segoe UI from NCM metrics)
+    let (hfont_normal, hfont_bold) = unsafe {
+        let mut ncm: NONCLIENTMETRICSW = std::mem::zeroed();
+        ncm.cbSize = std::mem::size_of::<NONCLIENTMETRICSW>() as u32;
+        SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, ncm.cbSize, &mut ncm as *mut _ as *mut _, 0);
+        let lf_normal = ncm.lfMessageFont;
+        let mut lf_bold = lf_normal;
+        lf_bold.lfWeight = 700;
+        (CreateFontIndirectW(&lf_normal), CreateFontIndirectW(&lf_bold))
+    };
+
     let app = MulderApp::build_ui(Default::default()).expect("Failed to build UI");
     app.window.set_text(&ctx.config.game.title);
 
@@ -259,6 +285,9 @@ pub fn run(ctx: AppContext) {
             .parent(&frame)
             .build(&mut title)
             .expect("Failed to build group title");
+        if let nwg::ControlHandle::Hwnd(h) = title.handle {
+            unsafe { SendMessageW(h as _, WM_SETFONT, hfont_bold as usize, 1); }
+        }
 
         let mut item_y = GROUP_TITLE_H;
 
@@ -274,6 +303,11 @@ pub fn run(ctx: AppContext) {
                         .parent(&frame)
                         .build(&mut radio)
                         .expect("Failed to build RadioButton");
+                    if let nwg::ControlHandle::Hwnd(h) = radio.handle {
+                        let empty: [u16; 1] = [0];
+                        unsafe { SetWindowTheme(h as _, empty.as_ptr(), empty.as_ptr()); }
+                        unsafe { SendMessageW(h as _, WM_SETFONT, hfont_normal as usize, 1); }
+                    }
                     item_y += ITEM_H;
                     items.push(RadioItem {
                         value: def.value.clone(),
@@ -294,6 +328,11 @@ pub fn run(ctx: AppContext) {
                         .parent(&frame)
                         .build(&mut cb)
                         .expect("Failed to build CheckBox");
+                    if let nwg::ControlHandle::Hwnd(h) = cb.handle {
+                        let empty: [u16; 1] = [0];
+                        unsafe { SetWindowTheme(h as _, empty.as_ptr(), empty.as_ptr()); }
+                        unsafe { SendMessageW(h as _, WM_SETFONT, hfont_normal as usize, 1); }
+                    }
                     item_y += ITEM_H;
                     items.push(CheckItem {
                         value: def.value.clone(),
@@ -378,6 +417,60 @@ pub fn run(ctx: AppContext) {
         });
         std::mem::forget(_window_handler);
     }
+
+    // --- Theming (Steam-like colors) ---
+    let brush_dark  = unsafe { CreateSolidBrush(COLOR_BG_DARK)  } as isize;
+    let brush_bg    = unsafe { CreateSolidBrush(COLOR_BG)        } as isize;
+    let brush_light = unsafe { CreateSolidBrush(COLOR_BG_LIGHT) } as isize;
+
+    // Window background
+    let _theme_win = nwg::bind_raw_event_handler(&app.window.handle, 0x10001, move |hwnd, msg, w, _| {
+        if msg == WM_ERASEBKGND {
+            let hdc = w as *mut std::ffi::c_void;
+            let mut rect: RECT = unsafe { std::mem::zeroed() };
+            unsafe { GetClientRect(hwnd as usize as *mut std::ffi::c_void, &mut rect); }
+            unsafe { FillRect(hdc, &rect, brush_dark as usize as *mut std::ffi::c_void); }
+            return Some(1);
+        }
+        if msg == WM_CTLCOLORSTATIC {
+            let hdc = w as *mut std::ffi::c_void;
+            unsafe { SetTextColor(hdc, COLOR_TEXT_TITLES); SetBkMode(hdc, 1); }
+            return Some(brush_bg);
+        }
+        None
+    }).ok();
+    std::mem::forget(_theme_win);
+
+    // Frame backgrounds + labels/radios/checkboxes colors
+    let _theme_frames: Vec<_> = frames.iter().enumerate().map(|(i, frame)| {
+        nwg::bind_raw_event_handler(&frame.handle, 0x10002 + i, move |hwnd, msg, w, l| {
+            match msg {
+                WM_ERASEBKGND => {
+                    let hdc = w as *mut std::ffi::c_void;
+                    let mut rect: RECT = unsafe { std::mem::zeroed() };
+                    unsafe { GetClientRect(hwnd as usize as *mut std::ffi::c_void, &mut rect); }
+                    unsafe { FillRect(hdc, &rect, brush_light as usize as *mut std::ffi::c_void); }
+                    Some(1)
+                }
+                WM_CTLCOLORSTATIC => {
+                    let hdc = w as *mut std::ffi::c_void;
+                    let ctrl_hwnd = l as usize as *mut std::ffi::c_void;
+                    let is_enabled = unsafe { IsWindowEnabled(ctrl_hwnd) } != 0;
+                    unsafe { SetBkMode(hdc, 1); }
+                    if is_enabled {
+                        let mut class: [u16; 16] = [0; 16];
+                        let n = unsafe { GetClassNameW(ctrl_hwnd, class.as_mut_ptr(), 16) };
+                        let is_button = n > 0 && class[0] == b'B' as u16;
+                        let color = if is_button { COLOR_TEXT_LABELS } else { COLOR_TEXT_TITLES };
+                        unsafe { SetTextColor(hdc, color); }
+                    }
+                    Some(brush_light)
+                }
+                _ => None,
+            }
+        }).ok()
+    }).collect();
+    std::mem::forget(_theme_frames);
 
     // Apply constraints and set initial button state
     load_saved_state(&ctx_rc.borrow().selections, &groups.borrow());

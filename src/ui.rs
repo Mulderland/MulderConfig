@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
+use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use crate::{
     context::AppContext,
@@ -380,7 +380,13 @@ pub fn run(ctx: AppContext) {
     app.apply_button.set_position(MARGIN * 2 + btn_w, y);
     app.apply_button.set_size(btn_w as u32, BTN_H as u32);
 
-    app.window.set_size(WINDOW_W as u32, (y + BTN_H + MARGIN) as u32);
+    let win_h = y + BTN_H + MARGIN;
+    app.window.set_size(WINDOW_W as u32, win_h as u32);
+
+    // Center on screen
+    let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    app.window.set_position((screen_w - WINDOW_W) / 2, ((screen_h - win_h) / 2).max(0));
 
     nwg::dispatch_thread_events();
 }

@@ -2,12 +2,15 @@
 
 mod addon_detector;
 mod config;
+mod context;
 mod error;
 mod mode_detector;
 mod save;
 mod ui;
 
+use addon_detector::detect_addon;
 use config::loader::ConfigLoader;
+use context::AppContext;
 use error::{ask_delete_save, fatal};
 use mode_detector::{detect_mode, Mode};
 use save::loader::SaveLoader;
@@ -20,11 +23,11 @@ fn main() {
     let config = ConfigLoader::load("MulderConfig.json")
         .unwrap_or_else(|e| fatal(&format!("Failed to load config:\n{e}")));
 
-    let save = if std::path::Path::new(SAVE_PATH).exists() {
+    let save_data = if std::path::Path::new(SAVE_PATH).exists() {
         let data = SaveLoader::load(SAVE_PATH)
             .unwrap_or_else(|e| fatal(&format!("Failed to load save file:\n{e}")));
         match SaveValidator::validate(&data, &config) {
-            Ok(()) => Some(data),
+            Ok(()) => data,
             Err(e) => {
                 let msg = format!(
                     "Save file is invalid:\n{e}\n\nDelete the save file and continue?\n(Choosing No will close the application)"
@@ -32,21 +35,27 @@ fn main() {
                 if ask_delete_save(&msg) {
                     std::fs::remove_file(SAVE_PATH)
                         .unwrap_or_else(|e| fatal(&format!("Failed to delete save file:\n{e}")));
-                    None
+                    Default::default()
                 } else {
                     std::process::exit(0);
                 }
             }
         }
     } else {
-        None
+        Default::default()
     };
+
+    let active_title = config.addons.as_deref()
+        .and_then(|addons| detect_addon(addons))
+        .unwrap_or_else(|| config.game.title.clone());
+
+    let ctx = AppContext::new(config, save_data, SAVE_PATH.to_string(), active_title);
 
     let mode = detect_mode();
 
     match mode {
-        Mode::Config => { ui::run(config, save, SAVE_PATH); }
-        Mode::Apply => { println!("Applying conf for Game: {}", config.game.title); }
-        Mode::Launch => { println!("Launch Game: {}", config.game.title); }
+        Mode::Config => { ui::run(ctx); }
+        Mode::Apply => { println!("Applying conf for Game: {}", ctx.config.game.title); }
+        Mode::Launch => { println!("Launch Game: {}", ctx.config.game.title); }
     }
 }

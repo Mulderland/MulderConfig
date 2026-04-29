@@ -21,15 +21,17 @@ fn to_selections(ctx: &AppContext) -> Selections {
 }
 
 /// Runs file operations and (if needed) replaces the exe.
+/// Returns a list of error messages (empty = success).
 /// Called by both the Apply button and the `-apply` CLI argument.
-pub fn apply(ctx: &AppContext) {
+pub fn apply(ctx: &AppContext) -> Vec<String> {
     let selected = to_selections(ctx);
-    file_ops::execute_operations(&ctx.config.actions.operations, &selected);
+    let mut errors = file_ops::execute_operations(&ctx.config.actions.operations, &selected);
     if !ctx.config.actions.launch.is_empty() && !exe_replacer::is_replaced(&ctx.config) {
         if let Err(e) = exe_replacer::replace(&ctx.config) {
-            crate::ui::error::warn(&e);
+            errors.push(e);
         }
     }
+    errors
 }
 
 /// Resolves launch rules and starts the game process.

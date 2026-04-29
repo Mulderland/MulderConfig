@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 use crate::config::model::OperationAction;
 use crate::config::when_resolver::{match_when, Selections};
 
-pub fn execute_operations(operations: &[OperationAction], selected: &Selections) {
+pub fn execute_operations(operations: &[OperationAction], selected: &Selections) -> Vec<String> {
+    let mut errors = Vec::new();
     for action in operations {
         if let Some(when) = &action.when {
             if !match_when(when, selected) {
@@ -22,9 +23,10 @@ pub fn execute_operations(operations: &[OperationAction], selected: &Selections)
             other => Err(format!("Unknown operation: {other}")),
         };
         if let Err(e) = result {
-            crate::ui::error::warn(&format!("Operation '{}' failed:\n{e}", action.operation));
+            errors.push(format!("Operation '{}' failed:\n{e}", action.operation));
         }
     }
+    errors
 }
 
 // ── Path helpers ─────────────────────────────────────────────────────────────

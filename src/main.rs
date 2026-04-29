@@ -55,7 +55,15 @@ fn main() {
 
     match mode {
         Mode::Config => { ui::run(ctx); }
-        Mode::Apply => { apply::apply(&ctx); }
+        Mode::Apply => {
+            let errors = apply::apply(&ctx);
+            if !errors.is_empty() {
+                for e in &errors {
+                    eprintln!("Error: {e}");
+                }
+                std::process::exit(1);
+            }
+        }
         Mode::Launch => { apply::launch(&ctx); }
     }
 }

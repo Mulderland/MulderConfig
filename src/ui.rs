@@ -159,7 +159,14 @@ pub fn run(ctx: AppContext) {
                 }
             }
             if evt == nwg::Event::OnButtonClick && handle == apply_handle {
-                crate::apply::apply(&cx.borrow());
+                let errors = crate::apply::apply(&cx.borrow());
+                if errors.is_empty() {
+                    nwg::simple_message("Applied", "Configuration applied successfully.");
+                } else {
+                    for e in &errors {
+                        crate::ui::error::warn(e);
+                    }
+                }
             }
         });
         std::mem::forget(_window_handler);

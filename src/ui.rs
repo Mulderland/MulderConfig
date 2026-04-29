@@ -7,12 +7,13 @@ use std::rc::Rc;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, GetSystemMetrics, GetClientRect, GetClassNameW, SystemParametersInfoW, NONCLIENTMETRICSW, SM_CXSCREEN, SM_CYSCREEN, LoadIconW, WM_SETICON};
+use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, GetSystemMetrics, GetClientRect, GetClassNameW, SystemParametersInfoW, NONCLIENTMETRICSW, SM_CXSCREEN, SM_CYSCREEN, LoadIconW, WM_SETICON, CreateWindowExW, WS_CHILD, WS_VISIBLE, LoadCursorW, SetCursor};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled};
 use windows_sys::Win32::UI::Controls::SetWindowTheme;
 use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, CreateFontIndirectW, SetTextColor, SetBkMode, FillRect};
 use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use crate::{
     context::AppContext,
     config::model::{OptionGroupType, WhenGroup},
@@ -29,6 +30,9 @@ const ITEM_H: i32 = 22;
 const GROUP_PADDING: i32 = 6;  // bottom padding inside frame
 const GROUP_GAP: i32 = 5;      // gap between groups
 const BTN_H: i32 = 35;
+const FOOTER_LABEL_H: i32 = 12;
+const FOOTER_LINK_H: i32  = 12;
+const FOOTER_GAP: i32 = 4;
 
 // Color scheme (Steam-like)
 const COLOR_BG: u32      = 0x002E2825; // #25282E
@@ -37,9 +41,12 @@ const COLOR_BG_LIGHT: u32 = 0x003F3530; // #30353F
 const COLOR_TEXT_TITLES: u32 = 0x00DFDED1; // #D1DEDF  — group titles
 const COLOR_TEXT_LABELS: u32 = 0x00EDECEC; // #ECECED  — radio/checkbox labels
 
-const WM_ERASEBKGND: u32    = 0x0014;
+const WM_ERASEBKGND: u32     = 0x0014;
 const WM_CTLCOLORSTATIC: u32 = 0x0138;
 const WM_SETFONT: u32        = 0x0030;
+const WM_LBUTTONUP: u32      = 0x0202;
+const WM_SETCURSOR: u32      = 0x0020;
+const SS_ETCHEDHORZ: u32     = 0x0010;
 const SPI_GETNONCLIENTMETRICS: u32 = 0x0029;
 
 // --- Runtime data for dynamic controls ---
@@ -201,15 +208,19 @@ impl MulderApp {
 pub fn run(ctx: AppContext) {
     nwg::init().expect("Failed to init Native Windows GUI");
 
-    // Build normal + bold system fonts (Segoe UI from NCM metrics)
-    let (hfont_normal, hfont_bold) = unsafe {
+    // Build normal + bold + small + link system fonts (Segoe UI from NCM metrics)
+    let (hfont_normal, hfont_bold, hfont_small, hfont_link) = unsafe {
         let mut ncm: NONCLIENTMETRICSW = std::mem::zeroed();
         ncm.cbSize = std::mem::size_of::<NONCLIENTMETRICSW>() as u32;
         SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, ncm.cbSize, &mut ncm as *mut _ as *mut _, 0);
         let lf_normal = ncm.lfMessageFont;
         let mut lf_bold = lf_normal;
         lf_bold.lfWeight = 700;
-        (CreateFontIndirectW(&lf_normal), CreateFontIndirectW(&lf_bold))
+        let mut lf_small = lf_normal;
+        lf_small.lfHeight = lf_normal.lfHeight + 2; // less negative = smaller (lfHeight is negative)
+        let mut lf_link = lf_small;
+        lf_link.lfUnderline = 1;
+        (CreateFontIndirectW(&lf_normal), CreateFontIndirectW(&lf_bold), CreateFontIndirectW(&lf_small), CreateFontIndirectW(&lf_link))
     };
 
     let app = MulderApp::build_ui(Default::default()).expect("Failed to build UI");
@@ -485,7 +496,63 @@ pub fn run(ctx: AppContext) {
     app.apply_button.set_position(MARGIN * 2 + btn_w, y);
     app.apply_button.set_size(btn_w as u32, BTN_H as u32);
 
-    let win_h = y + BTN_H + MARGIN;
+    let y_sep    = y + BTN_H + 6;
+    let y_footer = y_sep + 8;
+
+    // Horizontal separator line
+    let sep_class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    let win_hwnd = match app.window.handle { nwg::ControlHandle::Hwnd(h) => h as *mut std::ffi::c_void, _ => std::ptr::null_mut() };
+    unsafe {
+        CreateWindowExW(0, sep_class.as_ptr(), std::ptr::null(), WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ,
+            MARGIN, y_sep, WINDOW_W - MARGIN * 2, 2,
+            win_hwnd, std::ptr::null_mut(), GetModuleHandleW(std::ptr::null()), std::ptr::null());
+    }
+
+    let mut foot_text = nwg::Label::default();
+    nwg::Label::builder()
+        .text("MulderConfig is part of the Mulderland project")
+        .size((WINDOW_W - MARGIN * 2, FOOTER_LABEL_H))
+        .position((MARGIN, y_footer))
+        .h_align(nwg::HTextAlign::Center)
+        .parent(&app.window)
+        .build(&mut foot_text)
+        .expect("Failed to build footer label");
+    if let nwg::ControlHandle::Hwnd(h) = foot_text.handle {
+        unsafe { SendMessageW(h as _, WM_SETFONT, hfont_small as usize, 1); }
+    }
+
+    let mut foot_link = nwg::Label::default();
+    nwg::Label::builder()
+        .text("www.mulderland.com")
+        .size((WINDOW_W - MARGIN * 2, FOOTER_LINK_H))
+        .position((MARGIN, y_footer + FOOTER_LABEL_H + FOOTER_GAP))
+        .h_align(nwg::HTextAlign::Center)
+        .parent(&app.window)
+        .build(&mut foot_link)
+        .expect("Failed to build footer link");
+    if let nwg::ControlHandle::Hwnd(h) = foot_link.handle {
+        unsafe { SendMessageW(h as _, WM_SETFONT, hfont_link as usize, 1); }
+    }
+
+    let _foot_link_handler = nwg::bind_raw_event_handler(&foot_link.handle, 0x10011, move |_, msg, _, _| {
+        match msg {
+            WM_LBUTTONUP => {
+                let url: Vec<u16> = "https://www.mulderland.com?utm_source=MulderConfig\0".encode_utf16().collect();
+                let op: Vec<u16> = "open\0".encode_utf16().collect();
+                unsafe { ShellExecuteW(std::ptr::null_mut(), op.as_ptr(), url.as_ptr(), std::ptr::null(), std::ptr::null(), 1); }
+                None
+            }
+            WM_SETCURSOR => {
+                let hcur = unsafe { LoadCursorW(std::ptr::null_mut(), 32649 as *const u16) };
+                unsafe { SetCursor(hcur); }
+                Some(1)
+            }
+            _ => None,
+        }
+    });
+    std::mem::forget(_foot_link_handler);
+
+    let win_h = y_footer + FOOTER_LABEL_H + FOOTER_GAP + FOOTER_LINK_H + MARGIN;
     app.window.set_size(WINDOW_W as u32, win_h as u32);
 
     // Center on screen

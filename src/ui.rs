@@ -162,7 +162,7 @@ fn apply_constraints(title: &str, groups: &[Group]) {
 
 #[derive(Default, NwgUi)]
 pub struct MulderApp {
-    #[nwg_control(size: (420, 100), position: (300, 300), title: "MulderConfig", flags: "WINDOW|VISIBLE")]
+    #[nwg_control(size: (420, 100), position: (0, 0), title: "MulderConfig", flags: "WINDOW")]
     #[nwg_events(OnWindowClose: [MulderApp::on_close])]
     window: nwg::Window,
 
@@ -387,6 +387,7 @@ pub fn run(ctx: AppContext) {
     let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
     app.window.set_position((screen_w - WINDOW_W) / 2, ((screen_h - win_h) / 2).max(0));
+    app.window.set_visible(true);
 
     nwg::dispatch_thread_events();
 }

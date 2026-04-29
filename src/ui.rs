@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use crate::{
+    addon_detector::detect_addon,
     config::model::{ConfigModel, OptionGroupType, WhenGroup},
     config::when_resolver::{match_when, Selections, SelectionValue},
     save::{SaveData, SaveValue, saver::SaveSaver},
@@ -201,13 +202,20 @@ pub fn run(config: ConfigModel, save: Option<SaveData>, save_path: &'static str)
     let has_addons = config.addons.as_ref().map_or(false, |a| !a.is_empty());
     let mut y: i32 = MARGIN;
 
+    // Detect -addon <steamId> CLI argument
+    let detected_title: Option<String> = config.addons.as_deref()
+        .and_then(|addons| detect_addon(addons));
+
     if has_addons {
         if let Some(addons) = &config.addons {
             app.addon_combo.push(config.game.title.clone());
             for addon in addons {
                 app.addon_combo.push(addon.title.clone());
             }
-            app.addon_combo.set_selection(Some(0));
+            let initial_idx = detected_title.as_deref()
+                .and_then(|dt| addons.iter().position(|a| a.title == dt).map(|i| i + 1))
+                .unwrap_or(0);
+            app.addon_combo.set_selection(Some(initial_idx));
         }
         y += COMBO_H + MARGIN;
     } else {
@@ -306,7 +314,9 @@ pub fn run(config: ConfigModel, save: Option<SaveData>, save_path: &'static str)
     // So we subclass each Frame, not the individual controls.
     let frame_handles: Vec<nwg::ControlHandle> = frames.iter().map(|f| f.handle.clone()).collect();
 
-    let title_rc: Rc<RefCell<String>> = Rc::new(RefCell::new(config.game.title.clone()));
+    let title_rc: Rc<RefCell<String>> = Rc::new(RefCell::new(
+        detected_title.unwrap_or_else(|| config.game.title.clone())
+    ));
     let window_handle = app.window.handle.clone();
 
     // Existing save data wrapped in Rc so the save handler can update it

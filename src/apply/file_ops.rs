@@ -239,3 +239,48 @@ fn unescape(s: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::model::OperationAction;
+    use crate::config::when_resolver::Selections;
+
+    fn op_move(source: &str, target: &str) -> OperationAction {
+        OperationAction {
+            when: None,
+            operation: "move".into(),
+            source: Some(source.into()),
+            target: Some(target.into()),
+            files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+        }
+    }
+
+    #[test]
+    fn move_directory_moves_contents() {
+        let root = std::env::temp_dir()
+            .join(format!("mulderconfig_test_{}", std::process::id()));
+        let source_dir = root.join("srcDir");
+        let target_dir = root.join("dstDir");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::write(source_dir.join("a.txt"), "hello").unwrap();
+
+        let errors = execute_operations(
+            &[op_move(
+                source_dir.to_str().unwrap(),
+                target_dir.to_str().unwrap(),
+            )],
+            &Selections::new(),
+        );
+
+        assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        assert!(!source_dir.exists(), "Source should not exist after move");
+        assert!(target_dir.exists(), "Target should exist after move");
+        assert!(target_dir.join("a.txt").exists(), "File should be in target");
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+}

@@ -5,7 +5,14 @@ use crate::config::when_resolver::{match_when, Selections};
 
 use super::exe_replacer;
 
-pub fn launch(config: &ConfigModel, selected: &Selections) -> Result<(), String> {
+pub struct ResolvedLaunch {
+    pub exe: PathBuf,
+    pub work_dir: PathBuf,
+    pub wait: bool,
+    pub args: Vec<String>,
+}
+
+fn resolve_launch(config: &ConfigModel, selected: &Selections) -> ResolvedLaunch {
     let mut exe = exe_replacer::get_default_launch_exe(config);
     let mut work_dir = exe_dir();
     let mut wait = false;
@@ -33,17 +40,23 @@ pub fn launch(config: &ConfigModel, selected: &Selections) -> Result<(), String>
         }
     }
 
-    if !exe.exists() {
-        return Err(format!("Executable not found: {}", exe.display()));
+    ResolvedLaunch { exe, work_dir, wait, args }
+}
+
+pub fn launch(config: &ConfigModel, selected: &Selections) -> Result<(), String> {
+    let resolved = resolve_launch(config, selected);
+
+    if !resolved.exe.exists() {
+        return Err(format!("Executable not found: {}", resolved.exe.display()));
     }
 
-    let mut child = std::process::Command::new(&exe)
-        .current_dir(&work_dir)
-        .args(&args)
+    let mut child = std::process::Command::new(&resolved.exe)
+        .current_dir(&resolved.work_dir)
+        .args(&resolved.args)
         .spawn()
-        .map_err(|e| format!("Failed to launch '{}': {e}", exe.display()))?;
+        .map_err(|e| format!("Failed to launch '{}': {e}", resolved.exe.display()))?;
 
-    if wait {
+    if resolved.wait {
         child.wait().map_err(|e| format!("Process wait failed: {e}"))?;
     }
 
@@ -64,4 +77,91 @@ fn exe_dir() -> PathBuf {
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
         .unwrap_or_else(|| PathBuf::from("."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::model::*;
+    use crate::config::when_resolver::SelectionValue;
+
+    fn parse_config(json: &str) -> ConfigModel {
+        serde_json::from_str(json).expect("JSON parse failed")
+    }
+
+    fn sel(items: &[(&str, &str)]) -> Selections {
+        items
+            .iter()
+            .map(|(k, v)| (k.to_string(), SelectionValue::Single(v.to_string())))
+            .collect()
+    }
+
+    #[test]
+    fn returns_default_exe_when_no_rule_matches() {
+        let json = r#"
+        {
+          "game": { "title": "Test", "originalExe": "Game.exe" },
+          "optionGroups": [],
+          "actions": {
+            "launch": [
+              {
+                "when": [ { "Renderer": "DX9" } ],
+                "exec": { "name": "dx9.exe", "workDir": ".\\" },
+                "args": ["-a"]
+              }
+            ],
+            "operations": []
+          }
+        }"#;
+
+        let config = parse_config(json);
+        let selected = sel(&[("Renderer", "DX11")]);
+
+        let resolved = resolve_launch(&config, &selected);
+
+        assert_eq!(
+            resolved.exe.file_name().unwrap(),
+            "Game.exe",
+            "Default exe should be Game.exe when no rule matches"
+        );
+        assert_eq!(resolved.work_dir, exe_dir());
+        assert!(resolved.args.is_empty());
+    }
+
+    #[test]
+    fn args_append_and_last_exec_wins() {
+        let json = r#"
+        {
+          "game": { "title": "Test", "originalExe": "Game.exe" },
+          "optionGroups": [],
+          "actions": {
+            "launch": [
+              {
+                "when": [ { "Renderer": "DX9" } ],
+                "exec": { "name": "dx9.exe", "workDir": ".\\" },
+                "args": ["-nosetup"]
+              },
+              {
+                "when": [ { "Renderer": "DX9" } ],
+                "exec": { "name": "dx9_alt.exe", "workDir": "C:\\tmp" },
+                "args": ["-novsync", "-borderless"]
+              }
+            ],
+            "operations": []
+          }
+        }"#;
+
+        let config = parse_config(json);
+        let selected = sel(&[("Renderer", "DX9")]);
+
+        let resolved = resolve_launch(&config, &selected);
+
+        assert_eq!(
+            resolved.exe.file_name().unwrap(),
+            "dx9_alt.exe",
+            "Last matching exec should win"
+        );
+        assert_eq!(resolved.work_dir, PathBuf::from("C:\\tmp"));
+        assert_eq!(resolved.args, vec!["-nosetup", "-novsync", "-borderless"]);
+    }
 }

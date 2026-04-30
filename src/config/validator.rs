@@ -61,6 +61,180 @@ impl ConfigValidator {
             return Err("At least one action is required".into());
         }
 
+        for rule in &config.actions.launch {
+            if let Some(exec) = &rule.exec {
+                if exec.name.trim().is_empty() {
+                    return Err("Exec name is empty".into());
+                }
+                if exec.work_dir.trim().is_empty() {
+                    return Err("Exec workDir is empty".into());
+                }
+            }
+        }
+
+        for op in &config.actions.operations {
+            let operation = op.operation.trim().to_lowercase();
+            if operation.is_empty() {
+                return Err("Operation name is empty".into());
+            }
+            match operation.as_str() {
+                "rename" | "move" | "copy" => {
+                    let src_ok = op.source.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+                    let dst_ok = op.target.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+                    if !src_ok || !dst_ok {
+                        return Err(format!("Operation '{operation}' requires source and target"));
+                    }
+                }
+                "delete" => {
+                    if op.source.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                        return Err("Operation 'delete' requires source".into());
+                    }
+                }
+                "setreadonly" | "removereadonly" => {
+                    if op.files.as_ref().map(|f| f.is_empty()).unwrap_or(true) {
+                        return Err(format!("Operation '{operation}' requires files"));
+                    }
+                }
+                "replaceline" | "removeline" => {
+                    if op.files.as_ref().map(|f| f.is_empty()).unwrap_or(true) {
+                        return Err(format!("Operation '{operation}' requires files"));
+                    }
+                    if op.pattern.as_ref().map(|p| p.trim().is_empty()).unwrap_or(true) {
+                        return Err(format!("Operation '{operation}' requires pattern"));
+                    }
+                    if operation == "replaceline" && op.replacement.is_none() {
+                        return Err("Operation 'replaceLine' requires replacement".into());
+                    }
+                }
+                "replacetext" => {
+                    if op.files.as_ref().map(|f| f.is_empty()).unwrap_or(true) {
+                        return Err("Operation 'replaceText' requires files".into());
+                    }
+                    if op.search.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                        return Err("Operation 'replaceText' requires search".into());
+                    }
+                    if op.replacement.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                        return Err("Operation 'replaceText' requires replacement".into());
+                    }
+                }
+                _ => {}
+            }
+        }
+
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::model::*;
+
+    fn minimal_valid() -> ConfigModel {
+        ConfigModel {
+            game: Game { title: "Test".into(), original_exe: "Game.exe".into() },
+            addons: Some(vec![Addon { title: "default".into(), steam_id: 1 }]),
+            option_groups: vec![OptionGroup {
+                name: "Renderer".into(),
+                kind: OptionGroupType::RadioGroup,
+                radios: Some(vec![Radio { value: "DX9".into(), disabled_when: None }]),
+                checkboxes: None,
+            }],
+            actions: ActionRoot {
+                launch: vec![LaunchAction {
+                    when: None,
+                    exec: Some(ExecSpec { name: "Game.exe".into(), work_dir: ".\\".into(), wait: None }),
+                    args: Some(vec!["-a".into()]),
+                }],
+                operations: vec![OperationAction {
+                    when: None,
+                    operation: "delete".into(),
+                    source: Some("tmp.txt".into()),
+                    target: None,
+                    files: None,
+                    pattern: None,
+                    search: None,
+                    replacement: None,
+                }],
+            },
+        }
+    }
+
+    #[test]
+    fn valid_for_minimal_valid_config() {
+        assert!(ConfigValidator::validate(&minimal_valid()).is_ok());
+    }
+
+    #[test]
+    fn valid_when_addon_list_missing() {
+        let mut cfg = minimal_valid();
+        cfg.addons = None;
+        assert!(ConfigValidator::validate(&cfg).is_ok());
+    }
+
+    #[test]
+    fn err_when_radio_group_has_no_radios() {
+        let mut cfg = minimal_valid();
+        cfg.option_groups[0].radios = Some(vec![]);
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn err_when_launch_exec_name_is_empty() {
+        let mut cfg = minimal_valid();
+        cfg.actions.launch[0].exec = Some(ExecSpec {
+            name: "".into(),
+            work_dir: ".\\".into(),
+            wait: None,
+        });
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn err_when_rename_missing_target() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "rename".into(),
+            source: Some("a.dll".into()),
+            target: None,
+            files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn err_when_set_readonly_has_no_files() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "setReadOnly".into(),
+            source: None,
+            target: None,
+            files: Some(vec![]),
+            pattern: None,
+            search: None,
+            replacement: None,
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn valid_when_set_readonly_has_files() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "setReadOnly".into(),
+            source: None,
+            target: None,
+            files: Some(vec!["Fallout.ini".into()]),
+            pattern: None,
+            search: None,
+            replacement: None,
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_ok());
     }
 }

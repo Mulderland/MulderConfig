@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use regex_lite::Regex;
 use crate::config::model::OperationAction;
 use crate::config::when_resolver::{match_when, Selections};
 
@@ -159,14 +160,15 @@ fn exec_replace_line(action: &OperationAction) -> Result<(), String> {
         .ok_or("Missing 'pattern' for replaceLine.")?;
     let replacement = action.replacement.as_deref()
         .ok_or("Missing 'replacement' for replaceLine.")?;
-    let pattern_lower = pattern.to_lowercase();
+    let re = Regex::new(&format!("(?i){pattern}"))
+        .map_err(|e| format!("Invalid regex pattern '{pattern}': {e}"))?;
     let replacement_str = unescape(replacement);
     let replacement_lines: Vec<&str> = replacement_str
         .split('\n')
         .filter(|l| !l.is_empty())
         .collect();
     for path in resolve_files(&action.files) {
-        filter_lines_in_file(&path, &pattern_lower, &replacement_lines)
+        filter_lines_in_file(&path, &re, &replacement_lines)
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(())
@@ -176,9 +178,10 @@ fn exec_remove_line(action: &OperationAction) -> Result<(), String> {
     let pattern = action.pattern.as_deref()
         .filter(|s| !s.is_empty())
         .ok_or("Missing 'pattern' for removeLine.")?;
-    let pattern_lower = pattern.to_lowercase();
+    let re = Regex::new(&format!("(?i){pattern}"))
+        .map_err(|e| format!("Invalid regex pattern '{pattern}': {e}"))?;
     for path in resolve_files(&action.files) {
-        filter_lines_in_file(&path, &pattern_lower, &[])
+        filter_lines_in_file(&path, &re, &[])
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(())
@@ -203,20 +206,38 @@ fn exec_replace_text(action: &OperationAction) -> Result<(), String> {
 
 // ── File helpers ──────────────────────────────────────────────────────────────
 
-fn filter_lines_in_file(path: &Path, pattern_lower: &str, replacement_lines: &[&str]) -> Result<(), String> {
+fn filter_lines_in_file(path: &Path, re: &Regex, replacement_lines: &[&str]) -> Result<(), String> {
     let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+
+    // Detect the dominant line ending so we can preserve it.
+    let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
+
     let mut modified = false;
-    let mut new_lines: Vec<&str> = Vec::new();
-    for line in content.lines() {
-        if line.to_lowercase().contains(pattern_lower) {
+    let mut out = String::with_capacity(content.len());
+
+    for raw_line in content.split('\n') {
+        // Strip the \r so the regex pattern doesn't have to account for it.
+        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        if re.is_match(line) {
             modified = true;
-            new_lines.extend_from_slice(replacement_lines);
+            for (i, rep) in replacement_lines.iter().enumerate() {
+                if i > 0 { out.push_str(eol); }
+                out.push_str(rep);
+            }
         } else {
-            new_lines.push(line);
+            out.push_str(line);
         }
+        out.push_str(eol);
     }
+
+    // split('\n') always produces a trailing empty element for files that end
+    // with a newline — remove its trailing eol to avoid adding a blank line.
+    if content.ends_with('\n') {
+        out.truncate(out.len() - eol.len());
+    }
+
     if modified {
-        std::fs::write(path, new_lines.join("\n")).map_err(|e| e.to_string())?;
+        std::fs::write(path, out.as_bytes()).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

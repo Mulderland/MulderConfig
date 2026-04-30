@@ -51,7 +51,7 @@ fn main() {
 
     let ctx = AppContext::new(config, save_data, SAVE_PATH.to_string(), active_title);
 
-    let mode = detect_mode();
+    let mode = detect_mode(&ctx.config.game.original_exe);
 
     match mode {
         Mode::Config => { ui::run(ctx); }

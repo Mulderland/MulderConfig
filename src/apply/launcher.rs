@@ -164,4 +164,77 @@ mod tests {
         assert_eq!(resolved.work_dir, PathBuf::from("C:\\tmp"));
         assert_eq!(resolved.args, vec!["-nosetup", "-novsync", "-borderless"]);
     }
+
+    #[test]
+    fn rule_without_when_always_applies() {
+        let json = r#"
+        {
+          "game": { "title": "Test", "originalExe": "Game.exe" },
+          "optionGroups": [],
+          "actions": {
+            "launch": [
+              {
+                "exec": { "name": "always.exe", "workDir": ".\\" },
+                "args": ["-always"]
+              }
+            ],
+            "operations": []
+          }
+        }"#;
+
+        let config = parse_config(json);
+        let resolved = resolve_launch(&config, &sel(&[]));
+
+        assert_eq!(resolved.exe.file_name().unwrap(), "always.exe");
+        assert_eq!(resolved.args, vec!["-always"]);
+    }
+
+    #[test]
+    fn wait_flag_propagated() {
+        let json = r#"
+        {
+          "game": { "title": "Test", "originalExe": "Game.exe" },
+          "optionGroups": [],
+          "actions": {
+            "launch": [
+              {
+                "exec": { "name": "game.exe", "workDir": ".\\", "wait": true }
+              }
+            ],
+            "operations": []
+          }
+        }"#;
+
+        let config = parse_config(json);
+        let resolved = resolve_launch(&config, &sel(&[]));
+
+        assert!(resolved.wait);
+    }
+
+    #[test]
+    fn args_only_rule_does_not_change_exe() {
+        let json = r#"
+        {
+          "game": { "title": "Test", "originalExe": "Game.exe" },
+          "optionGroups": [],
+          "actions": {
+            "launch": [
+              {
+                "exec": { "name": "game.exe", "workDir": ".\\" }
+              },
+              {
+                "when": [ { "Renderer": "DX9" } ],
+                "args": ["-dx9"]
+              }
+            ],
+            "operations": []
+          }
+        }"#;
+
+        let config = parse_config(json);
+        let resolved = resolve_launch(&config, &sel(&[("Renderer", "DX9")]));
+
+        assert_eq!(resolved.exe.file_name().unwrap(), "game.exe");
+        assert_eq!(resolved.args, vec!["-dx9"]);
+    }
 }

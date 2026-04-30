@@ -24,7 +24,7 @@ pub fn get_paths(config: &ConfigModel) -> ExePaths {
         .map(|e| format!(".{}", e.to_string_lossy()))
         .unwrap_or_default();
     let backup = base.join(format!("{stem}_o{ext}"));
-    let launcher = base.join("MulderConfig.exe");
+    let launcher = std::env::current_exe().unwrap();
     ExePaths { original, backup, launcher }
 }
 

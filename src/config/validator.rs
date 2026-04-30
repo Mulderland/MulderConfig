@@ -37,6 +37,16 @@ impl ConfigValidator {
                     if g.checkboxes.is_some() {
                         return Err("RadioGroup cannot have checkboxes".into());
                     }
+
+                    let mut values: HashSet<String> = HashSet::new();
+                    for r in radios {
+                        if r.value.trim().is_empty() {
+                            return Err("Radio value is empty".into());
+                        }
+                        if !values.insert(r.value.to_lowercase()) {
+                            return Err(format!("Duplicate radio value '{}'", r.value));
+                        }
+                    }
                 }
 
                 OptionGroupType::CheckboxGroup => {
@@ -51,6 +61,16 @@ impl ConfigValidator {
 
                     if g.radios.is_some() {
                         return Err("CheckboxGroup cannot have radios".into());
+                    }
+
+                    let mut values: HashSet<String> = HashSet::new();
+                    for c in checkboxes {
+                        if c.value.trim().is_empty() {
+                            return Err("Checkbox value is empty".into());
+                        }
+                        if !values.insert(c.value.to_lowercase()) {
+                            return Err(format!("Duplicate checkbox value '{}'", c.value));
+                        }
                     }
                 }
             }
@@ -219,6 +239,72 @@ mod tests {
             search: None,
             replacement: None,
         }];
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn err_when_radio_has_empty_value() {
+        let mut cfg = minimal_valid();
+        cfg.option_groups[0].radios = Some(vec![
+            Radio { value: "DX9".into(), disabled_when: None },
+            Radio { value: "".into(), disabled_when: None },
+        ]);
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn err_when_radio_has_duplicate_value() {
+        let mut cfg = minimal_valid();
+        cfg.option_groups[0].radios = Some(vec![
+            Radio { value: "DX9".into(), disabled_when: None },
+            Radio { value: "DX9".into(), disabled_when: None },
+        ]);
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn err_when_radio_has_duplicate_value_case_insensitive() {
+        let mut cfg = minimal_valid();
+        cfg.option_groups[0].radios = Some(vec![
+            Radio { value: "dx9".into(), disabled_when: None },
+            Radio { value: "DX9".into(), disabled_when: None },
+        ]);
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn err_when_checkbox_has_empty_value() {
+        let mut cfg = minimal_valid();
+        cfg.option_groups[0].kind = OptionGroupType::CheckboxGroup;
+        cfg.option_groups[0].radios = None;
+        cfg.option_groups[0].checkboxes = Some(vec![
+            Checkbox { value: "MSAA".into(), disabled_when: None },
+            Checkbox { value: "".into(), disabled_when: None },
+        ]);
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn err_when_checkbox_has_duplicate_value() {
+        let mut cfg = minimal_valid();
+        cfg.option_groups[0].kind = OptionGroupType::CheckboxGroup;
+        cfg.option_groups[0].radios = None;
+        cfg.option_groups[0].checkboxes = Some(vec![
+            Checkbox { value: "MSAA".into(), disabled_when: None },
+            Checkbox { value: "MSAA".into(), disabled_when: None },
+        ]);
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn err_when_checkbox_has_duplicate_value_case_insensitive() {
+        let mut cfg = minimal_valid();
+        cfg.option_groups[0].kind = OptionGroupType::CheckboxGroup;
+        cfg.option_groups[0].radios = None;
+        cfg.option_groups[0].checkboxes = Some(vec![
+            Checkbox { value: "msaa".into(), disabled_when: None },
+            Checkbox { value: "MSAA".into(), disabled_when: None },
+        ]);
         assert!(ConfigValidator::validate(&cfg).is_err());
     }
 

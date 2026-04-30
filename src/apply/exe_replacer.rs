@@ -65,6 +65,12 @@ pub fn replace(config: &ConfigModel) -> Result<(), String> {
         return Err(format!("Launcher not found: {}", paths.launcher.display()));
     }
     // Step 1: rename original → backup
+    // Remove stale backup first — fs::rename on Windows fails if destination exists.
+    // This handles the case where Steam updated Game.exe after a previous apply.
+    if paths.backup.exists() {
+        std::fs::remove_file(&paths.backup)
+            .map_err(|e| format!("Failed to remove stale backup '{}': {e}", paths.backup.display()))?;
+    }
     std::fs::rename(&paths.original, &paths.backup)
         .map_err(|e| format!("Failed to rename '{}' to '{}': {e}",
             paths.original.display(), paths.backup.display()))?;

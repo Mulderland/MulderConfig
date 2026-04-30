@@ -145,7 +145,7 @@ pub fn build_footer(window: &nwg::Window, y_after_btns: i32, window_w: i32, marg
     let win_hwnd = match window.handle { nwg::ControlHandle::Hwnd(h) => h as *mut std::ffi::c_void, _ => std::ptr::null_mut() };
     unsafe {
         CreateWindowExW(0, sep_class.as_ptr(), std::ptr::null(), WS_CHILD | WS_VISIBLE | SS_ETCHEDHORZ,
-            margin, y_sep, window_w - margin * 2, 2,
+            margin, y_sep, window_w - margin * 2 + 2, 2,
             win_hwnd, std::ptr::null_mut(), GetModuleHandleW(std::ptr::null()), std::ptr::null());
     }
 

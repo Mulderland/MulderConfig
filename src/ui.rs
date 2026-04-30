@@ -159,6 +159,9 @@ pub fn run(ctx: AppContext) {
                 }
             }
             if evt == nwg::Event::OnButtonClick && handle == apply_handle {
+                // Collect current UI state before applying (no disk write)
+                let selections = collect_selections_for_save(&gc.borrow());
+                cx.borrow_mut().save_selections(selections);
                 let errors = crate::apply::apply(&cx.borrow());
                 if errors.is_empty() {
                     nwg::simple_message("Applied", "Configuration applied successfully.");

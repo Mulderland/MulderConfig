@@ -109,27 +109,34 @@ pub fn apply_constraints(title: &str, groups: &[Group]) {
         }
     }
 
-    // 2. Apply disabled_when to each item
+    // 2. Apply disabled_when to each item, updating selections in place
+    // so cascading constraints (e.g. MSAA depends on dgVoodoo2) work correctly.
     for group in groups {
         match group {
-            Group::Radios { items, .. } => {
+            Group::Radios { name, items } => {
                 for item in items {
                     if let Some(when) = &item.disabled_when {
                         let should_disable = match_when(when, &selections);
                         item.ctrl.set_enabled(!should_disable);
                         if should_disable {
                             item.ctrl.set_check_state(nwg::RadioButtonState::Unchecked);
+                            // Remove from selections so downstream constraints see the updated state
+                            selections.remove(name);
                         }
                     }
                 }
             }
-            Group::Checks { items, .. } => {
+            Group::Checks { name, items } => {
                 for item in items {
                     if let Some(when) = &item.disabled_when {
                         let should_disable = match_when(when, &selections);
                         item.ctrl.set_enabled(!should_disable);
                         if should_disable {
                             item.ctrl.set_check_state(nwg::CheckBoxState::Unchecked);
+                            // Remove this value from the Multiple list in selections
+                            if let Some(SelectionValue::Multiple(list)) = selections.get_mut(name) {
+                                list.retain(|v| !v.eq_ignore_ascii_case(&item.value));
+                            }
                         }
                     }
                 }

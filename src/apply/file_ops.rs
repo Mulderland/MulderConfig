@@ -224,10 +224,15 @@ fn filter_lines_in_file(path: &Path, re: &Regex, replacement_lines: &[&str]) -> 
                 if i > 0 { out.push_str(eol); }
                 out.push_str(rep);
             }
+            // Only write EOL if we actually output something (replace case).
+            // For the remove case (empty replacement), skip the EOL entirely.
+            if !replacement_lines.is_empty() {
+                out.push_str(eol);
+            }
         } else {
             out.push_str(line);
+            out.push_str(eol);
         }
-        out.push_str(eol);
     }
 
     // split('\n') always produces a trailing empty element for files that end
@@ -303,5 +308,101 @@ mod tests {
         assert!(target_dir.join("a.txt").exists(), "File should be in target");
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    // ── unescape ──────────────────────────────────────────────────────────────
+
+    #[test]
+    fn unescape_newline() {
+        assert_eq!(unescape("a\\nb"), "a\nb");
+    }
+
+    #[test]
+    fn unescape_tab() {
+        assert_eq!(unescape("a\\tb"), "a\tb");
+    }
+
+    #[test]
+    fn unescape_unknown_keeps_backslash() {
+        assert_eq!(unescape("a\\xb"), "a\\xb");
+    }
+
+    #[test]
+    fn unescape_trailing_backslash() {
+        assert_eq!(unescape("a\\"), "a\\");
+    }
+
+    // ── expand_env_vars ───────────────────────────────────────────────────────
+
+    #[test]
+    fn expand_env_vars_known() {
+        // PATH is always set, so we use it to test expansion without set_var.
+        let path_val = std::env::var("PATH").unwrap();
+        assert_eq!(expand_env_vars("%PATH%"), path_val);
+    }
+
+    #[test]
+    fn expand_env_vars_unknown_keeps_literal() {
+        assert_eq!(expand_env_vars("%NO_SUCH_VAR_XYZ%"), "%NO_SUCH_VAR_XYZ%");
+    }
+
+    #[test]
+    fn expand_env_vars_no_percent() {
+        assert_eq!(expand_env_vars("just a string"), "just a string");
+    }
+
+    // ── filter_lines_in_file ──────────────────────────────────────────────────
+
+    fn write_temp(name: &str, content: &[u8]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    #[test]
+    fn filter_removes_matching_line() {
+        let path = write_temp("mulder_remove.txt", b"keep\nremove me\nalso keep\n");
+        let re = Regex::new("(?i)remove").unwrap();
+        filter_lines_in_file(&path, &re, &[]).unwrap();
+        let result = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(result, "keep\nalso keep\n");
+    }
+
+    #[test]
+    fn filter_replaces_matching_line() {
+        let path = write_temp("mulder_replace.txt", b"before\nold line\nafter\n");
+        let re = Regex::new("(?i)old").unwrap();
+        filter_lines_in_file(&path, &re, &["new line"]).unwrap();
+        let result = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(result, "before\nnew line\nafter\n");
+    }
+
+    #[test]
+    fn filter_is_case_insensitive() {
+        let path = write_temp("mulder_case.txt", b"KEEP\nOLD LINE\nKEEP\n");
+        let re = Regex::new("(?i)old line").unwrap();
+        filter_lines_in_file(&path, &re, &[]).unwrap();
+        let result = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(result, "KEEP\nKEEP\n");
+    }
+
+    #[test]
+    fn filter_preserves_crlf() {
+        let path = write_temp("mulder_crlf.txt", b"keep\r\nremove me\r\nalso keep\r\n");
+        let re = Regex::new("(?i)remove").unwrap();
+        filter_lines_in_file(&path, &re, &[]).unwrap();
+        let result = std::fs::read(&path).unwrap();
+        assert_eq!(result, b"keep\r\nalso keep\r\n");
+    }
+
+    #[test]
+    fn filter_no_match_does_not_write() {
+        let content = b"line one\nline two\n";
+        let path = write_temp("mulder_nomatch.txt", content);
+        let modified_before = std::fs::metadata(&path).unwrap().modified().unwrap();
+        let re = Regex::new("(?i)no match here").unwrap();
+        filter_lines_in_file(&path, &re, &[]).unwrap();
+        let modified_after = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(modified_before, modified_after, "file should not be written when no match");
     }
 }

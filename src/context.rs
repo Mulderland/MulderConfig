@@ -1,13 +1,12 @@
-use std::collections::HashMap;
 use crate::config::model::ConfigModel;
-use crate::save::{SaveData, SaveValue};
+use crate::save::{GroupSelections, SaveData};
 
 pub struct AppContext {
     pub config: ConfigModel,
     pub save_data: SaveData,
     pub save_path: String,
     pub active_title: String,
-    pub selections: HashMap<String, SaveValue>,
+    pub selections: GroupSelections,
 }
 
 impl AppContext {
@@ -23,7 +22,7 @@ impl AppContext {
     }
 
     /// Persist the current UI selections into save_data under active_title.
-    pub fn save_selections(&mut self, selections: HashMap<String, SaveValue>) {
+    pub fn save_selections(&mut self, selections: GroupSelections) {
         self.selections = selections.clone();
         self.save_data.insert(self.active_title.clone(), selections);
     }

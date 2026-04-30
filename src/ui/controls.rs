@@ -1,9 +1,9 @@
 use native_windows_gui as nwg;
-use std::collections::HashMap;
+use indexmap::IndexMap;
 use crate::{
     config::model::WhenGroup,
     config::when_resolver::{match_when, Selections, SelectionValue},
-    save::SaveValue,
+    save::{GroupSelections, SaveValue},
 };
 
 pub struct RadioItem {
@@ -23,7 +23,7 @@ pub enum Group {
     Checks { name: String, items: Vec<CheckItem> },
 }
 
-pub fn load_saved_state(selections: &HashMap<String, SaveValue>, groups: &[Group]) {
+pub fn load_saved_state(selections: &GroupSelections, groups: &[Group]) {
     for group in groups {
         match group {
             Group::Radios { name, items } => {
@@ -67,8 +67,8 @@ pub fn is_config_complete(groups: &[Group]) -> bool {
     })
 }
 
-pub fn collect_selections_for_save(groups: &[Group]) -> HashMap<String, SaveValue> {
-    let mut map = HashMap::new();
+pub fn collect_selections_for_save(groups: &[Group]) -> GroupSelections {
+    let mut map = IndexMap::new();
     for group in groups {
         match group {
             Group::Radios { name, items } => {

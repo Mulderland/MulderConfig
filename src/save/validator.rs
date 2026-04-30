@@ -67,7 +67,7 @@ impl SaveValidator {
 mod tests {
     use super::*;
     use crate::config::model::*;
-    use crate::save::SaveValue;
+    use crate::save::{GroupSelections, SaveValue};
     use std::collections::HashMap;
 
     fn make_config(groups: Vec<OptionGroup>) -> ConfigModel {
@@ -83,7 +83,7 @@ mod tests {
     }
 
     fn make_save(entries: &[(&str, SaveValue)]) -> SaveData {
-        let inner: HashMap<String, SaveValue> = entries
+        let inner: GroupSelections = entries
             .iter()
             .map(|(k, v)| (k.to_string(), v.clone()))
             .collect();

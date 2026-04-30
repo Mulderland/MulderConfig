@@ -68,7 +68,6 @@ mod tests {
     use super::*;
     use crate::config::model::*;
     use crate::save::{GroupSelections, SaveValue};
-    use std::collections::HashMap;
 
     fn make_config(groups: Vec<OptionGroup>) -> ConfigModel {
         ConfigModel {

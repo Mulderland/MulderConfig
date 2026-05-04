@@ -284,6 +284,19 @@ mod tests {
     use crate::config::model::OperationAction;
     use crate::config::when_resolver::Selections;
 
+    fn op_replace_line(files: &[&str], pattern: &str, replacement: &str) -> OperationAction {
+        OperationAction {
+            when: None,
+            operation: "replaceLine".into(),
+            source: None,
+            target: None,
+            files: Some(files.iter().map(|s| (*s).into()).collect()),
+            pattern: Some(pattern.into()),
+            search: None,
+            replacement: Some(replacement.into()),
+        }
+    }
+
     fn op_copy(source: &str, target: &str) -> OperationAction {
         OperationAction {
             when: None,
@@ -486,5 +499,67 @@ mod tests {
         filter_lines_in_file(&path, &re, &[]).unwrap();
         let result = std::fs::read(&path).unwrap();
         assert_eq!(result, b"keep");
+    }
+
+    // ── replace_line with escaped \n in replacement ───────────────────────────
+
+    #[test]
+    fn replace_line_escaped_newline_expands_to_multiple_lines() {
+        // A replacement value like "a\nb" in JSON expands to two lines.
+        let path = write_temp("mulder_multiline_rep.txt", b"before\nold\nafter\n");
+        let errors = execute_operations(
+            &[op_replace_line(
+                &[path.to_str().unwrap()],
+                "old",
+                "new1\\nnew2",
+            )],
+            &Selections::new(),
+        );
+        assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        let result = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(result, "before\nnew1\nnew2\nafter\n");
+    }
+
+    #[test]
+    fn replace_line_multiline_replacement_uses_crlf_in_crlf_file() {
+        // When the file uses CRLF and the replacement contains \n,
+        // the separator between the inserted lines must be \r\n, not \n.
+        let path = write_temp(
+            "mulder_crlf_multiline_rep.txt",
+            b"before\r\nAntiAliasing = 8x\r\nafter\r\n",
+        );
+        let errors = execute_operations(
+            &[op_replace_line(
+                &[path.to_str().unwrap()],
+                "AntiAliasing = 8x",
+                "AntiAliasing = 8x\\nAAMethod = FXAA",
+            )],
+            &Selections::new(),
+        );
+        assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        let result = std::fs::read(&path).unwrap();
+        assert_eq!(
+            result,
+            b"before\r\nAntiAliasing = 8x\r\nAAMethod = FXAA\r\nafter\r\n",
+            "Replacement lines must be separated by \\r\\n in a CRLF file"
+        );
+    }
+
+    #[test]
+    fn replace_line_empty_segments_in_replacement_are_ignored() {
+        // Double \n in replacement ("a\n\nb") produces two lines, not three —
+        // the empty segment between the two \n is filtered out.
+        let path = write_temp("mulder_empty_seg.txt", b"before\nold\nafter\n");
+        let errors = execute_operations(
+            &[op_replace_line(
+                &[path.to_str().unwrap()],
+                "old",
+                "new1\\n\\nnew2",
+            )],
+            &Selections::new(),
+        );
+        assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        let result = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(result, "before\nnew1\nnew2\nafter\n");
     }
 }

@@ -222,36 +222,35 @@ fn filter_lines_in_file(path: &Path, re: &Regex, replacement_lines: &[&str]) -> 
     // Detect the dominant line ending so we can preserve it.
     let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
 
-    let mut modified = false;
-    let mut out = String::with_capacity(content.len());
+    // split('\n') on a file ending with '\n' always produces a trailing "".
+    // We peel that off, process the real lines, then re-add the trailing EOL
+    // at the very end based on whether the original file had one.
+    let had_trailing_newline = content.ends_with('\n');
+    let all_lines: Vec<&str> = content.split('\n').collect();
+    let raw_lines = if had_trailing_newline && !all_lines.is_empty() {
+        &all_lines[..all_lines.len() - 1]
+    } else {
+        &all_lines[..]
+    };
 
-    for raw_line in content.split('\n') {
-        // Strip the \r so the regex pattern doesn't have to account for it.
+    let mut modified = false;
+    let mut out_lines: Vec<&str> = Vec::with_capacity(raw_lines.len());
+
+    for raw_line in raw_lines {
         let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
         if re.is_match(line) {
             modified = true;
-            for (i, rep) in replacement_lines.iter().enumerate() {
-                if i > 0 { out.push_str(eol); }
-                out.push_str(rep);
-            }
-            // Only write EOL if we actually output something (replace case).
-            // For the remove case (empty replacement), skip the EOL entirely.
-            if !replacement_lines.is_empty() {
-                out.push_str(eol);
-            }
+            out_lines.extend_from_slice(replacement_lines);
         } else {
-            out.push_str(line);
-            out.push_str(eol);
+            out_lines.push(line);
         }
     }
 
-    // split('\n') always produces a trailing empty element for files that end
-    // with a newline — remove its trailing eol to avoid adding a blank line.
-    if content.ends_with('\n') {
-        out.truncate(out.len() - eol.len());
-    }
-
     if modified {
+        let mut out = out_lines.join(eol);
+        if had_trailing_newline {
+            out.push_str(eol);
+        }
         std::fs::write(path, out.as_bytes()).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -434,5 +433,16 @@ mod tests {
         filter_lines_in_file(&path, &re, &[]).unwrap();
         let modified_after = std::fs::metadata(&path).unwrap().modified().unwrap();
         assert_eq!(modified_before, modified_after, "file should not be written when no match");
+    }
+
+    #[test]
+    fn filter_removes_line_from_file_without_trailing_newline() {
+        // Bug: removing the last line from a file without trailing \n
+        // used to produce a spurious trailing \n in the output.
+        let path = write_temp("mulder_no_trailing_nl.txt", b"keep\nremove me");
+        let re = Regex::new("(?i)remove").unwrap();
+        filter_lines_in_file(&path, &re, &[]).unwrap();
+        let result = std::fs::read(&path).unwrap();
+        assert_eq!(result, b"keep");
     }
 }

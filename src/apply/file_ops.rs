@@ -148,6 +148,9 @@ fn exec_copy(action: &OperationAction) -> Result<(), String> {
     let src = resolve_path(src);
     let dst = resolve_path(dst);
     if !src.exists() { return Ok(()); } // idempotent
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("{e}"))?;
+    }
     std::fs::copy(&src, &dst)
         .map(|_| ())
         .map_err(|e| format!("{e}"))
@@ -281,6 +284,19 @@ mod tests {
     use crate::config::model::OperationAction;
     use crate::config::when_resolver::Selections;
 
+    fn op_copy(source: &str, target: &str) -> OperationAction {
+        OperationAction {
+            when: None,
+            operation: "copy".into(),
+            source: Some(source.into()),
+            target: Some(target.into()),
+            files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+        }
+    }
+
     fn op_move(source: &str, target: &str) -> OperationAction {
         OperationAction {
             when: None,
@@ -315,6 +331,32 @@ mod tests {
         assert!(!source_dir.exists(), "Source should not exist after move");
         assert!(target_dir.exists(), "Target should exist after move");
         assert!(target_dir.join("a.txt").exists(), "File should be in target");
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    // ── exec_copy ─────────────────────────────────────────────────────────────
+
+    #[test]
+    fn copy_creates_missing_parent_dir() {
+        let root = std::env::temp_dir()
+            .join(format!("mulderconfig_copy_test_{}", std::process::id()));
+        let src_file = root.join("src.txt");
+        let dst_file = root.join("nested").join("subdir").join("dst.txt");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&src_file, b"hello").unwrap();
+
+        let errors = execute_operations(
+            &[op_copy(
+                src_file.to_str().unwrap(),
+                dst_file.to_str().unwrap(),
+            )],
+            &Selections::new(),
+        );
+
+        assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        assert!(dst_file.exists(), "Copied file should exist at destination");
+        assert_eq!(std::fs::read(&dst_file).unwrap(), b"hello");
 
         std::fs::remove_dir_all(&root).ok();
     }

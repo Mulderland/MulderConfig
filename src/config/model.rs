@@ -1,5 +1,5 @@
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,7 +57,7 @@ pub struct Checkbox {
     pub disabled_when: Option<Vec<WhenGroup>>,
 }
 
-pub type WhenGroup = HashMap<String, String>;
+pub type WhenGroup = IndexMap<String, String>;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

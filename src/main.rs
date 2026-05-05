@@ -8,7 +8,7 @@ mod mode_detector;
 mod save;
 mod ui;
 
-use addon_detector::detect_addon;
+use addon_detector::{parse_addon_arg, resolve_addon};
 use config::loader::ConfigLoader;
 use context::AppContext;
 use ui::error::{ask_delete_save, fatal};
@@ -45,9 +45,19 @@ fn main() {
         Default::default()
     };
 
-    let active_title = config.addons.as_deref()
-        .and_then(detect_addon)
-        .unwrap_or_else(|| config.game.title.clone());
+    let args: Vec<String> = std::env::args().collect();
+    let active_title = match parse_addon_arg(&args) {
+        None => config.game.title.clone(),
+        Some(steam_id) => {
+            match resolve_addon(config.addons.as_deref().unwrap_or(&[]), steam_id) {
+                Ok(title) => title,
+                Err(msg) => {
+                    ui::error::warn(&msg);
+                    config.game.title.clone()
+                }
+            }
+        }
+    };
 
     let ctx = AppContext::new(config, save_data, SAVE_PATH.to_string(), active_title);
 

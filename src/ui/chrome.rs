@@ -7,7 +7,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
-use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, CreateFontIndirectW, SetTextColor, SetBkMode, FillRect};
+use windows_sys::Win32::Graphics::Gdi::{CreateSolidBrush, CreateFontIndirectW, DeleteObject, SetTextColor, SetBkMode, FillRect};
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 
@@ -37,6 +37,17 @@ pub struct AppFonts {
     pub bold:   isize,
     pub small:  isize,
     pub link:   isize,
+}
+
+impl Drop for AppFonts {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteObject(self.normal as *mut _);
+            DeleteObject(self.bold   as *mut _);
+            DeleteObject(self.small  as *mut _);
+            DeleteObject(self.link   as *mut _);
+        }
+    }
 }
 
 pub fn create_fonts() -> AppFonts {

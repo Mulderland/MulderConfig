@@ -11,15 +11,14 @@ mod ui;
 use addon_detector::{parse_addon_arg, resolve_addon};
 use config::loader::ConfigLoader;
 use context::AppContext;
-use ui::error::{ask_delete_save, fatal};
-use mode_detector::{detect_mode, Mode};
+use mode_detector::{Mode, detect_mode};
 use save::loader::SaveLoader;
 use save::validator::SaveValidator;
+use ui::error::{ask_delete_save, fatal};
 
 const SAVE_PATH: &str = "MulderConfig.save.json";
 
 fn main() {
-
     let config = ConfigLoader::load("MulderConfig.json")
         .unwrap_or_else(|e| fatal(&format!("Failed to load config:\n{e}")));
 
@@ -48,15 +47,13 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let active_title = match parse_addon_arg(&args) {
         None => config.game.title.clone(),
-        Some(steam_id) => {
-            match resolve_addon(config.addons.as_deref().unwrap_or(&[]), steam_id) {
-                Ok(title) => title,
-                Err(msg) => {
-                    ui::error::warn(&msg);
-                    config.game.title.clone()
-                }
+        Some(steam_id) => match resolve_addon(config.addons.as_deref().unwrap_or(&[]), steam_id) {
+            Ok(title) => title,
+            Err(msg) => {
+                ui::error::warn(&msg);
+                config.game.title.clone()
             }
-        }
+        },
     };
 
     let ctx = AppContext::new(config, save_data, SAVE_PATH.to_string(), active_title);
@@ -64,7 +61,9 @@ fn main() {
     let mode = detect_mode(&ctx.config.game.original_exe);
 
     match mode {
-        Mode::Config => { ui::run(ctx); }
+        Mode::Config => {
+            ui::run(ctx);
+        }
         Mode::Apply => {
             let errors = apply::apply(&ctx);
             if !errors.is_empty() {
@@ -74,6 +73,8 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        Mode::Launch => { apply::launch(&ctx); }
+        Mode::Launch => {
+            apply::launch(&ctx);
+        }
     }
 }

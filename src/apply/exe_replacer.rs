@@ -1,12 +1,14 @@
-use std::os::windows::io::AsRawHandle;
-use windows_sys::Win32::Storage::FileSystem::{GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION};
-use std::path::{Path, PathBuf};
 use crate::config::model::ConfigModel;
+use std::os::windows::io::AsRawHandle;
+use std::path::{Path, PathBuf};
+use windows_sys::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+};
 
 pub struct ExePaths {
-    pub original: PathBuf,         // Game.exe (becomes a hard link after apply)
-    pub original_backup: PathBuf,  // Game_o.exe (original game exe, preserved)
-    pub mulder_config: PathBuf,    // This exe (MulderConfig.exe or renamed)
+    pub original: PathBuf,        // Game.exe (becomes a hard link after apply)
+    pub original_backup: PathBuf, // Game_o.exe (original game exe, preserved)
+    pub mulder_config: PathBuf,   // This exe (MulderConfig.exe or renamed)
 }
 
 /// Pure path computation — separated from env access for testability.
@@ -26,7 +28,11 @@ fn build_paths(base: &Path, original_exe: &str) -> (PathBuf, PathBuf) {
 pub fn get_paths(config: &ConfigModel) -> ExePaths {
     let base = exe_dir();
     let (original, backup) = build_paths(&base, &config.game.original_exe);
-    ExePaths { original, original_backup: backup, mulder_config: std::env::current_exe().unwrap() }
+    ExePaths {
+        original,
+        original_backup: backup,
+        mulder_config: std::env::current_exe().unwrap(),
+    }
 }
 
 /// Returns true when Game.exe is a hard link to this exe.
@@ -58,20 +64,30 @@ fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
 pub fn replace(config: &ConfigModel) -> Result<(), String> {
     let paths = get_paths(config);
     if !paths.original.exists() {
-        return Err(format!("Original exe not found: {}", paths.original.display()));
+        return Err(format!(
+            "Original exe not found: {}",
+            paths.original.display()
+        ));
     }
     if paths.original_backup.exists() {
-        std::fs::remove_file(&paths.original_backup)
-            .map_err(|e| format!("Failed to remove stale backup '{}': {e}", paths.original_backup.display()))?;
-    }
-    std::fs::rename(&paths.original, &paths.original_backup)
-        .map_err(|e| format!("Failed to rename '{}' to '{}': {e}",
-            paths.original.display(), paths.original_backup.display()))?;
-    std::fs::hard_link(&paths.mulder_config, &paths.original)
-        .map_err(|e| {
-            let _ = std::fs::rename(&paths.original_backup, &paths.original);
-            format!("Failed to create hard link: {e}")
+        std::fs::remove_file(&paths.original_backup).map_err(|e| {
+            format!(
+                "Failed to remove stale backup '{}': {e}",
+                paths.original_backup.display()
+            )
         })?;
+    }
+    std::fs::rename(&paths.original, &paths.original_backup).map_err(|e| {
+        format!(
+            "Failed to rename '{}' to '{}': {e}",
+            paths.original.display(),
+            paths.original_backup.display()
+        )
+    })?;
+    std::fs::hard_link(&paths.mulder_config, &paths.original).map_err(|e| {
+        let _ = std::fs::rename(&paths.original_backup, &paths.original);
+        format!("Failed to create hard link: {e}")
+    })?;
     Ok(())
 }
 
@@ -79,7 +95,11 @@ pub fn replace(config: &ConfigModel) -> Result<(), String> {
 /// After replacement: Game_o.exe (original game); otherwise: Game.exe.
 pub fn get_default_launch_exe(config: &ConfigModel) -> PathBuf {
     let paths = get_paths(config);
-    if paths.original_backup.exists() { paths.original_backup } else { paths.original }
+    if paths.original_backup.exists() {
+        paths.original_backup
+    } else {
+        paths.original
+    }
 }
 
 fn exe_dir() -> PathBuf {
@@ -99,7 +119,7 @@ mod tests {
     fn build_paths_simple() {
         let (original, backup) = build_paths(Path::new("C:/game"), "Game.exe");
         assert_eq!(original, Path::new("C:/game/Game.exe"));
-        assert_eq!(backup,   Path::new("C:/game/Game_o.exe"));
+        assert_eq!(backup, Path::new("C:/game/Game_o.exe"));
     }
 
     #[test]
@@ -127,7 +147,7 @@ mod tests {
     fn replace_renames_original_and_creates_hard_link() {
         let dir = setup_dir("mulder_replace_basic");
         let original = dir.join("Game.exe");
-        let backup   = dir.join("Game_o.exe");
+        let backup = dir.join("Game_o.exe");
         let mulder_config = std::env::current_exe().unwrap();
 
         std::fs::write(&original, b"fake game").unwrap();
@@ -147,11 +167,11 @@ mod tests {
     fn replace_overwrites_stale_backup() {
         let dir = setup_dir("mulder_replace_stale");
         let original = dir.join("Game.exe");
-        let backup   = dir.join("Game_o.exe");
+        let backup = dir.join("Game_o.exe");
         let mulder_config = std::env::current_exe().unwrap();
 
         std::fs::write(&original, b"new game v2").unwrap();
-        std::fs::write(&backup,   b"old game v1").unwrap();
+        std::fs::write(&backup, b"old game v1").unwrap();
 
         // Simulate the stale-backup removal + rename sequence from replace()
         std::fs::remove_file(&backup).unwrap();

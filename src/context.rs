@@ -10,9 +10,20 @@ pub struct AppContext {
 }
 
 impl AppContext {
-    pub fn new(config: ConfigModel, save_data: SaveData, save_path: String, active_title: String) -> Self {
+    pub fn new(
+        config: ConfigModel,
+        save_data: SaveData,
+        save_path: String,
+        active_title: String,
+    ) -> Self {
         let selections = save_data.get(&active_title).cloned().unwrap_or_default();
-        AppContext { config, save_data, save_path, active_title, selections }
+        AppContext {
+            config,
+            save_data,
+            save_path,
+            active_title,
+            selections,
+        }
     }
 
     /// Switch the active addon/game and resolve the matching saved selections.

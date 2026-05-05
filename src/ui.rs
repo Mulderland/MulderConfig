@@ -1,23 +1,24 @@
-extern crate native_windows_gui as nwg;
 extern crate native_windows_derive as nwd;
+extern crate native_windows_gui as nwg;
 
-pub mod controls;
 pub mod chrome;
+pub mod controls;
 pub mod error;
-use controls::{RadioItem, CheckItem, Group, load_saved_state, is_config_complete, collect_selections_for_save, apply_constraints};
+use controls::{
+    CheckItem, Group, RadioItem, apply_constraints, collect_selections_for_save,
+    is_config_complete, load_saved_state,
+};
 
 use nwd::NwgUi;
 use nwg::NativeUi;
-use std::rc::Rc;
 use std::cell::RefCell;
+use std::rc::Rc;
 
-use windows_sys::Win32::UI::WindowsAndMessaging::{SendMessageW, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use crate::{config::model::OptionGroupType, context::AppContext, save::saver::SaveSaver};
 use windows_sys::Win32::UI::Controls::SetWindowTheme;
-use crate::{
-    context::AppContext,
-    config::model::OptionGroupType,
-    save::saver::SaveSaver,
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SendMessageW,
 };
 
 // Layout constants (pixels)
@@ -26,8 +27,8 @@ const MARGIN: i32 = 10;
 const COMBO_H: i32 = 25;
 const GROUP_TITLE_H: i32 = 22;
 const ITEM_H: i32 = 22;
-const GROUP_PADDING: i32 = 6;  // bottom padding inside frame
-const GROUP_GAP: i32 = 5;      // gap between groups
+const GROUP_PADDING: i32 = 6; // bottom padding inside frame
+const GROUP_GAP: i32 = 5; // gap between groups
 const BTN_H: i32 = 35;
 
 const WM_SETFONT: u32 = 0x0030;
@@ -76,8 +77,13 @@ pub fn run(ctx: AppContext) {
         for title in &addon_titles {
             app.addon_combo.push(title.clone());
         }
-        let initial_idx = ctx.config.addons.as_deref().unwrap_or(&[])
-            .iter().position(|a| a.title == ctx.active_title)
+        let initial_idx = ctx
+            .config
+            .addons
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .position(|a| a.title == ctx.active_title)
             .map(|i| i + 1)
             .unwrap_or(0);
         app.addon_combo.set_selection(Some(initial_idx));
@@ -87,9 +93,8 @@ pub fn run(ctx: AppContext) {
     }
 
     // --- Option groups ---
-    let (groups_vec, frames, _group_titles, y) = build_option_groups(
-        &ctx.config.option_groups, &app.window, y, &fonts,
-    );
+    let (groups_vec, frames, _group_titles, y) =
+        build_option_groups(&ctx.config.option_groups, &app.window, y, &fonts);
     let groups: Rc<RefCell<Vec<Group>>> = Rc::new(RefCell::new(groups_vec));
 
     // --- Bind event handlers ---
@@ -101,8 +106,14 @@ pub fn run(ctx: AppContext) {
     // Wrap AppContext in Rc<RefCell> for shared mutation across closures
     let ctx_rc: Rc<RefCell<AppContext>> = Rc::new(RefCell::new(ctx));
 
-    let save_hwnd: isize = match app.save_button.handle { nwg::ControlHandle::Hwnd(h) => h as isize, _ => 0 };
-    let apply_hwnd: isize = match app.apply_button.handle { nwg::ControlHandle::Hwnd(h) => h as isize, _ => 0 };
+    let save_hwnd: isize = match app.save_button.handle {
+        nwg::ControlHandle::Hwnd(h) => h as isize,
+        _ => 0,
+    };
+    let apply_hwnd: isize = match app.apply_button.handle {
+        nwg::ControlHandle::Hwnd(h) => h as isize,
+        _ => 0,
+    };
     let btn_handles = Rc::new((save_hwnd, apply_hwnd));
 
     // Frame handlers: radio/checkbox clicks (BN_CLICKED goes to direct parent = Frame)
@@ -116,7 +127,10 @@ pub fn run(ctx: AppContext) {
                 if evt == nwg::Event::OnButtonClick {
                     apply_constraints(&cx.borrow().active_title, &gc.borrow());
                     let ok = i32::from(is_config_complete(&gc.borrow()));
-                    unsafe { EnableWindow(bh.0 as _, ok); EnableWindow(bh.1 as _, ok); }
+                    unsafe {
+                        EnableWindow(bh.0 as _, ok);
+                        EnableWindow(bh.1 as _, ok);
+                    }
                 }
             })
         })
@@ -137,41 +151,45 @@ pub fn run(ctx: AppContext) {
         let cx = Rc::clone(&ctx_rc);
         let bh = Rc::clone(&btn_handles);
         let at = Rc::clone(&addon_titles);
-        let _window_handler = nwg::bind_event_handler(&window_handle, &window_handle, move |evt, _, handle| {
-            if evt == nwg::Event::OnComboxBoxSelection {
-                let idx = unsafe { SendMessageW(combo_hwnd, CB_GETCURSEL, 0, 0) } as usize;
-                if idx < at.len() {
-                    cx.borrow_mut().switch_addon(at[idx].clone());
-                }
-                load_saved_state(&cx.borrow().selections, &gc.borrow());
-                apply_constraints(&cx.borrow().active_title, &gc.borrow());
-                let ok = i32::from(is_config_complete(&gc.borrow()));
-                unsafe { EnableWindow(bh.0 as _, ok); EnableWindow(bh.1 as _, ok); }
-            }
-            if evt == nwg::Event::OnButtonClick && handle == save_handle {
-                let selections = collect_selections_for_save(&gc.borrow());
-                cx.borrow_mut().save_selections(selections);
-                let ctx = cx.borrow();
-                if let Err(e) = SaveSaver::save(&ctx.save_path, &ctx.save_data) {
-                    nwg::simple_message("Save error", &e);
-                } else {
-                    nwg::simple_message("Saved", "Configuration saved successfully.");
-                }
-            }
-            if evt == nwg::Event::OnButtonClick && handle == apply_handle {
-                // Collect current UI state before applying (no disk write)
-                let selections = collect_selections_for_save(&gc.borrow());
-                cx.borrow_mut().save_selections(selections);
-                let errors = crate::apply::apply(&cx.borrow());
-                if errors.is_empty() {
-                    nwg::simple_message("Applied", "Configuration applied successfully.");
-                } else {
-                    for e in &errors {
-                        crate::ui::error::warn(e);
+        let _window_handler =
+            nwg::bind_event_handler(&window_handle, &window_handle, move |evt, _, handle| {
+                if evt == nwg::Event::OnComboxBoxSelection {
+                    let idx = unsafe { SendMessageW(combo_hwnd, CB_GETCURSEL, 0, 0) } as usize;
+                    if idx < at.len() {
+                        cx.borrow_mut().switch_addon(at[idx].clone());
+                    }
+                    load_saved_state(&cx.borrow().selections, &gc.borrow());
+                    apply_constraints(&cx.borrow().active_title, &gc.borrow());
+                    let ok = i32::from(is_config_complete(&gc.borrow()));
+                    unsafe {
+                        EnableWindow(bh.0 as _, ok);
+                        EnableWindow(bh.1 as _, ok);
                     }
                 }
-            }
-        });
+                if evt == nwg::Event::OnButtonClick && handle == save_handle {
+                    let selections = collect_selections_for_save(&gc.borrow());
+                    cx.borrow_mut().save_selections(selections);
+                    let ctx = cx.borrow();
+                    if let Err(e) = SaveSaver::save(&ctx.save_path, &ctx.save_data) {
+                        nwg::simple_message("Save error", &e);
+                    } else {
+                        nwg::simple_message("Saved", "Configuration saved successfully.");
+                    }
+                }
+                if evt == nwg::Event::OnButtonClick && handle == apply_handle {
+                    // Collect current UI state before applying (no disk write)
+                    let selections = collect_selections_for_save(&gc.borrow());
+                    cx.borrow_mut().save_selections(selections);
+                    let errors = crate::apply::apply(&cx.borrow());
+                    if errors.is_empty() {
+                        nwg::simple_message("Applied", "Configuration applied successfully.");
+                    } else {
+                        for e in &errors {
+                            crate::ui::error::warn(e);
+                        }
+                    }
+                }
+            });
         std::mem::forget(_window_handler);
     }
 
@@ -181,7 +199,10 @@ pub fn run(ctx: AppContext) {
     load_saved_state(&ctx_rc.borrow().selections, &groups.borrow());
     apply_constraints(&ctx_rc.borrow().active_title, &groups.borrow());
     let ok = i32::from(is_config_complete(&groups.borrow()));
-    unsafe { EnableWindow(save_hwnd as _, ok); EnableWindow(apply_hwnd as _, ok); }
+    unsafe {
+        EnableWindow(save_hwnd as _, ok);
+        EnableWindow(apply_hwnd as _, ok);
+    }
 
     // --- Save / Apply buttons at the bottom ---
     let btn_w = (WINDOW_W - MARGIN * 3) / 2;
@@ -197,7 +218,8 @@ pub fn run(ctx: AppContext) {
     // Center on screen
     let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    app.window.set_position((screen_w - WINDOW_W) / 2, ((screen_h - win_h) / 2).max(0));
+    app.window
+        .set_position((screen_w - WINDOW_W) / 2, ((screen_h - win_h) / 2).max(0));
     app.window.set_visible(true);
 
     nwg::dispatch_thread_events();
@@ -217,8 +239,13 @@ fn build_option_groups(
 
     for group_def in group_defs {
         let item_count = match &group_def.kind {
-            OptionGroupType::RadioGroup => group_def.radios.as_ref().map_or(0, |v: &Vec<_>| v.len()),
-            OptionGroupType::CheckboxGroup => group_def.checkboxes.as_ref().map_or(0, |v: &Vec<_>| v.len()),
+            OptionGroupType::RadioGroup => {
+                group_def.radios.as_ref().map_or(0, |v: &Vec<_>| v.len())
+            }
+            OptionGroupType::CheckboxGroup => group_def
+                .checkboxes
+                .as_ref()
+                .map_or(0, |v: &Vec<_>| v.len()),
         } as i32;
 
         let frame_h = GROUP_TITLE_H + item_count * ITEM_H + GROUP_PADDING;
@@ -241,7 +268,9 @@ fn build_option_groups(
             .build(&mut title)
             .expect("Failed to build group title");
         if let nwg::ControlHandle::Hwnd(h) = title.handle {
-            unsafe { SendMessageW(h as _, WM_SETFONT, fonts.bold as usize, 1); }
+            unsafe {
+                SendMessageW(h as _, WM_SETFONT, fonts.bold as usize, 1);
+            }
         }
 
         let mut item_y = GROUP_TITLE_H;
@@ -260,8 +289,12 @@ fn build_option_groups(
                         .expect("Failed to build RadioButton");
                     if let nwg::ControlHandle::Hwnd(h) = radio.handle {
                         let empty: [u16; 1] = [0];
-                        unsafe { SetWindowTheme(h as _, empty.as_ptr(), empty.as_ptr()); }
-                        unsafe { SendMessageW(h as _, WM_SETFONT, fonts.normal as usize, 1); }
+                        unsafe {
+                            SetWindowTheme(h as _, empty.as_ptr(), empty.as_ptr());
+                        }
+                        unsafe {
+                            SendMessageW(h as _, WM_SETFONT, fonts.normal as usize, 1);
+                        }
                     }
                     item_y += ITEM_H;
                     items.push(RadioItem {
@@ -270,7 +303,10 @@ fn build_option_groups(
                         ctrl: radio,
                     });
                 }
-                groups.push(Group::Radios { name: group_def.name.clone(), items });
+                groups.push(Group::Radios {
+                    name: group_def.name.clone(),
+                    items,
+                });
             }
             OptionGroupType::CheckboxGroup => {
                 let mut items: Vec<CheckItem> = Vec::new();
@@ -285,8 +321,12 @@ fn build_option_groups(
                         .expect("Failed to build CheckBox");
                     if let nwg::ControlHandle::Hwnd(h) = cb.handle {
                         let empty: [u16; 1] = [0];
-                        unsafe { SetWindowTheme(h as _, empty.as_ptr(), empty.as_ptr()); }
-                        unsafe { SendMessageW(h as _, WM_SETFONT, fonts.normal as usize, 1); }
+                        unsafe {
+                            SetWindowTheme(h as _, empty.as_ptr(), empty.as_ptr());
+                        }
+                        unsafe {
+                            SendMessageW(h as _, WM_SETFONT, fonts.normal as usize, 1);
+                        }
                     }
                     item_y += ITEM_H;
                     items.push(CheckItem {
@@ -295,7 +335,10 @@ fn build_option_groups(
                         ctrl: cb,
                     });
                 }
-                groups.push(Group::Checks { name: group_def.name.clone(), items });
+                groups.push(Group::Checks {
+                    name: group_def.name.clone(),
+                    items,
+                });
             }
         }
 

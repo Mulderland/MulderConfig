@@ -71,7 +71,10 @@ mod tests {
 
     fn make_config(groups: Vec<OptionGroup>) -> ConfigModel {
         ConfigModel {
-            game: Game { title: "Test".into(), original_exe: "Game.exe".into() },
+            game: Game {
+                title: "Test".into(),
+                original_exe: "Game.exe".into(),
+            },
             addons: None,
             option_groups: groups,
             actions: ActionRoot {
@@ -97,8 +100,14 @@ mod tests {
             name: "Renderer".into(),
             kind: OptionGroupType::RadioGroup,
             radios: Some(vec![
-                Radio { value: "DX9".into(), disabled_when: None },
-                Radio { value: "DX11".into(), disabled_when: None },
+                Radio {
+                    value: "DX9".into(),
+                    disabled_when: None,
+                },
+                Radio {
+                    value: "DX11".into(),
+                    disabled_when: None,
+                },
             ]),
             checkboxes: None,
         }]);
@@ -114,7 +123,10 @@ mod tests {
         let config = make_config(vec![OptionGroup {
             name: "Renderer".into(),
             kind: OptionGroupType::RadioGroup,
-            radios: Some(vec![Radio { value: "DX9".into(), disabled_when: None }]),
+            radios: Some(vec![Radio {
+                value: "DX9".into(),
+                disabled_when: None,
+            }]),
             checkboxes: None,
         }]);
         let save = make_save(&[("OldGroup", SaveValue::Single("Whatever".into()))]);
@@ -126,7 +138,10 @@ mod tests {
         let config = make_config(vec![OptionGroup {
             name: "Renderer".into(),
             kind: OptionGroupType::RadioGroup,
-            radios: Some(vec![Radio { value: "DX9".into(), disabled_when: None }]),
+            radios: Some(vec![Radio {
+                value: "DX9".into(),
+                disabled_when: None,
+            }]),
             checkboxes: None,
         }]);
         let save = make_save(&[("Renderer", SaveValue::Single("DX12".into()))]);
@@ -140,9 +155,18 @@ mod tests {
             kind: OptionGroupType::CheckboxGroup,
             radios: None,
             checkboxes: Some(vec![
-                Checkbox { value: "A".into(), disabled_when: None },
-                Checkbox { value: "B".into(), disabled_when: None },
-                Checkbox { value: "C".into(), disabled_when: None },
+                Checkbox {
+                    value: "A".into(),
+                    disabled_when: None,
+                },
+                Checkbox {
+                    value: "B".into(),
+                    disabled_when: None,
+                },
+                Checkbox {
+                    value: "C".into(),
+                    disabled_when: None,
+                },
             ]),
         }]);
         let save = make_save(&[("Mods", SaveValue::Multiple(vec!["A".into(), "C".into()]))]);
@@ -155,7 +179,10 @@ mod tests {
             name: "Mods".into(),
             kind: OptionGroupType::CheckboxGroup,
             radios: None,
-            checkboxes: Some(vec![Checkbox { value: "A".into(), disabled_when: None }]),
+            checkboxes: Some(vec![Checkbox {
+                value: "A".into(),
+                disabled_when: None,
+            }]),
         }]);
         let save = make_save(&[("Mods", SaveValue::Multiple(vec!["A".into(), "B".into()]))]);
         assert!(SaveValidator::validate(&save, &config).is_err());
@@ -167,8 +194,14 @@ mod tests {
             name: "Renderer".into(),
             kind: OptionGroupType::RadioGroup,
             radios: Some(vec![
-                Radio { value: "DX9".into(), disabled_when: None },
-                Radio { value: "DX11".into(), disabled_when: None },
+                Radio {
+                    value: "DX9".into(),
+                    disabled_when: None,
+                },
+                Radio {
+                    value: "DX11".into(),
+                    disabled_when: None,
+                },
             ]),
             checkboxes: None,
         }]);
@@ -183,11 +216,20 @@ mod tests {
             kind: OptionGroupType::CheckboxGroup,
             radios: None,
             checkboxes: Some(vec![
-                Checkbox { value: "ModA".into(), disabled_when: None },
-                Checkbox { value: "ModB".into(), disabled_when: None },
+                Checkbox {
+                    value: "ModA".into(),
+                    disabled_when: None,
+                },
+                Checkbox {
+                    value: "ModB".into(),
+                    disabled_when: None,
+                },
             ]),
         }]);
-        let save = make_save(&[("Mods", SaveValue::Multiple(vec!["moda".into(), "MODB".into()]))]);
+        let save = make_save(&[(
+            "Mods",
+            SaveValue::Multiple(vec!["moda".into(), "MODB".into()]),
+        )]);
         assert!(SaveValidator::validate(&save, &config).is_ok());
     }
 
@@ -197,20 +239,25 @@ mod tests {
             OptionGroup {
                 name: "Renderer".into(),
                 kind: OptionGroupType::RadioGroup,
-                radios: Some(vec![Radio { value: "DX9".into(), disabled_when: None }]),
+                radios: Some(vec![Radio {
+                    value: "DX9".into(),
+                    disabled_when: None,
+                }]),
                 checkboxes: None,
             },
             OptionGroup {
                 name: "Mods".into(),
                 kind: OptionGroupType::CheckboxGroup,
                 radios: None,
-                checkboxes: Some(vec![Checkbox { value: "A".into(), disabled_when: None }]),
+                checkboxes: Some(vec![Checkbox {
+                    value: "A".into(),
+                    disabled_when: None,
+                }]),
             },
         ]);
 
         // Multiple for radioGroup → error
-        let save1 =
-            make_save(&[("Renderer", SaveValue::Multiple(vec!["DX9".into()]))]);
+        let save1 = make_save(&[("Renderer", SaveValue::Multiple(vec!["DX9".into()]))]);
         assert!(SaveValidator::validate(&save1, &config).is_err());
 
         // Single for checkboxGroup → error

@@ -99,14 +99,29 @@ impl ConfigValidator {
             }
             match operation.as_str() {
                 "rename" | "move" | "copy" => {
-                    let src_ok = op.source.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
-                    let dst_ok = op.target.as_ref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+                    let src_ok = op
+                        .source
+                        .as_ref()
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false);
+                    let dst_ok = op
+                        .target
+                        .as_ref()
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false);
                     if !src_ok || !dst_ok {
-                        return Err(format!("Operation '{operation}' requires source and target"));
+                        return Err(format!(
+                            "Operation '{operation}' requires source and target"
+                        ));
                     }
                 }
                 "delete" => {
-                    if op.source.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                    if op
+                        .source
+                        .as_ref()
+                        .map(|s| s.trim().is_empty())
+                        .unwrap_or(true)
+                    {
                         return Err("Operation 'delete' requires source".into());
                     }
                 }
@@ -119,7 +134,12 @@ impl ConfigValidator {
                     if op.files.as_ref().map(|f| f.is_empty()).unwrap_or(true) {
                         return Err(format!("Operation '{operation}' requires files"));
                     }
-                    if op.pattern.as_ref().map(|p| p.trim().is_empty()).unwrap_or(true) {
+                    if op
+                        .pattern
+                        .as_ref()
+                        .map(|p| p.trim().is_empty())
+                        .unwrap_or(true)
+                    {
                         return Err(format!("Operation '{operation}' requires pattern"));
                     }
                     if operation == "replaceline" && op.replacement.is_none() {
@@ -130,7 +150,12 @@ impl ConfigValidator {
                     if op.files.as_ref().map(|f| f.is_empty()).unwrap_or(true) {
                         return Err("Operation 'replaceText' requires files".into());
                     }
-                    if op.search.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                    if op
+                        .search
+                        .as_ref()
+                        .map(|s| s.trim().is_empty())
+                        .unwrap_or(true)
+                    {
                         return Err("Operation 'replaceText' requires search".into());
                     }
                     if op.replacement.is_none() {
@@ -152,18 +177,31 @@ mod tests {
 
     fn minimal_valid() -> ConfigModel {
         ConfigModel {
-            game: Game { title: "Test".into(), original_exe: "Game.exe".into() },
-            addons: Some(vec![Addon { title: "default".into(), steam_id: 1 }]),
+            game: Game {
+                title: "Test".into(),
+                original_exe: "Game.exe".into(),
+            },
+            addons: Some(vec![Addon {
+                title: "default".into(),
+                steam_id: 1,
+            }]),
             option_groups: vec![OptionGroup {
                 name: "Renderer".into(),
                 kind: OptionGroupType::RadioGroup,
-                radios: Some(vec![Radio { value: "DX9".into(), disabled_when: None }]),
+                radios: Some(vec![Radio {
+                    value: "DX9".into(),
+                    disabled_when: None,
+                }]),
                 checkboxes: None,
             }],
             actions: ActionRoot {
                 launch: vec![LaunchAction {
                     when: None,
-                    exec: Some(ExecSpec { name: "Game.exe".into(), work_dir: ".\\".into(), wait: None }),
+                    exec: Some(ExecSpec {
+                        name: "Game.exe".into(),
+                        work_dir: ".\\".into(),
+                        wait: None,
+                    }),
                     args: Some(vec!["-a".into()]),
                 }],
                 operations: vec![OperationAction {
@@ -246,8 +284,14 @@ mod tests {
     fn err_when_radio_has_empty_value() {
         let mut cfg = minimal_valid();
         cfg.option_groups[0].radios = Some(vec![
-            Radio { value: "DX9".into(), disabled_when: None },
-            Radio { value: "".into(), disabled_when: None },
+            Radio {
+                value: "DX9".into(),
+                disabled_when: None,
+            },
+            Radio {
+                value: "".into(),
+                disabled_when: None,
+            },
         ]);
         assert!(ConfigValidator::validate(&cfg).is_err());
     }
@@ -256,8 +300,14 @@ mod tests {
     fn err_when_radio_has_duplicate_value() {
         let mut cfg = minimal_valid();
         cfg.option_groups[0].radios = Some(vec![
-            Radio { value: "DX9".into(), disabled_when: None },
-            Radio { value: "DX9".into(), disabled_when: None },
+            Radio {
+                value: "DX9".into(),
+                disabled_when: None,
+            },
+            Radio {
+                value: "DX9".into(),
+                disabled_when: None,
+            },
         ]);
         assert!(ConfigValidator::validate(&cfg).is_err());
     }
@@ -266,8 +316,14 @@ mod tests {
     fn err_when_radio_has_duplicate_value_case_insensitive() {
         let mut cfg = minimal_valid();
         cfg.option_groups[0].radios = Some(vec![
-            Radio { value: "dx9".into(), disabled_when: None },
-            Radio { value: "DX9".into(), disabled_when: None },
+            Radio {
+                value: "dx9".into(),
+                disabled_when: None,
+            },
+            Radio {
+                value: "DX9".into(),
+                disabled_when: None,
+            },
         ]);
         assert!(ConfigValidator::validate(&cfg).is_err());
     }
@@ -278,8 +334,14 @@ mod tests {
         cfg.option_groups[0].kind = OptionGroupType::CheckboxGroup;
         cfg.option_groups[0].radios = None;
         cfg.option_groups[0].checkboxes = Some(vec![
-            Checkbox { value: "MSAA".into(), disabled_when: None },
-            Checkbox { value: "".into(), disabled_when: None },
+            Checkbox {
+                value: "MSAA".into(),
+                disabled_when: None,
+            },
+            Checkbox {
+                value: "".into(),
+                disabled_when: None,
+            },
         ]);
         assert!(ConfigValidator::validate(&cfg).is_err());
     }
@@ -290,8 +352,14 @@ mod tests {
         cfg.option_groups[0].kind = OptionGroupType::CheckboxGroup;
         cfg.option_groups[0].radios = None;
         cfg.option_groups[0].checkboxes = Some(vec![
-            Checkbox { value: "MSAA".into(), disabled_when: None },
-            Checkbox { value: "MSAA".into(), disabled_when: None },
+            Checkbox {
+                value: "MSAA".into(),
+                disabled_when: None,
+            },
+            Checkbox {
+                value: "MSAA".into(),
+                disabled_when: None,
+            },
         ]);
         assert!(ConfigValidator::validate(&cfg).is_err());
     }
@@ -302,8 +370,14 @@ mod tests {
         cfg.option_groups[0].kind = OptionGroupType::CheckboxGroup;
         cfg.option_groups[0].radios = None;
         cfg.option_groups[0].checkboxes = Some(vec![
-            Checkbox { value: "msaa".into(), disabled_when: None },
-            Checkbox { value: "MSAA".into(), disabled_when: None },
+            Checkbox {
+                value: "msaa".into(),
+                disabled_when: None,
+            },
+            Checkbox {
+                value: "MSAA".into(),
+                disabled_when: None,
+            },
         ]);
         assert!(ConfigValidator::validate(&cfg).is_err());
     }

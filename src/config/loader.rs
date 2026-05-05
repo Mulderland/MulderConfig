@@ -25,7 +25,7 @@ impl ConfigLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::when_resolver::{match_when, SelectionValue, Selections};
+    use crate::config::when_resolver::{SelectionValue, Selections, match_when};
 
     fn parse(json: &str) -> ConfigModel {
         serde_json::from_str(json).expect("JSON parse failed")
@@ -84,8 +84,14 @@ mod tests {
 
         assert_eq!(2, config.actions.operations.len());
         assert_eq!("rename", config.actions.operations[0].operation);
-        assert_eq!(Some("a.dll".to_string()), config.actions.operations[0].source);
-        assert_eq!(Some("b.dll".to_string()), config.actions.operations[0].target);
+        assert_eq!(
+            Some("a.dll".to_string()),
+            config.actions.operations[0].source
+        );
+        assert_eq!(
+            Some("b.dll".to_string()),
+            config.actions.operations[0].target
+        );
         assert_eq!("replaceLine", config.actions.operations[1].operation);
         assert_eq!(
             Some(vec!["FalloutPrefs.ini".to_string()]),
@@ -168,7 +174,10 @@ mod tests {
 
         assert!(config.actions.operations[0].when.is_none());
         assert!(match_when(
-            config.actions.operations[0].when.as_deref().unwrap_or(empty),
+            config.actions.operations[0]
+                .when
+                .as_deref()
+                .unwrap_or(empty),
             &selected
         ));
     }

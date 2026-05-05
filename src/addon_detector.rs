@@ -15,7 +15,9 @@ pub fn resolve_addon(addons: &[Addon], steam_id: u32) -> Result<String, String> 
         .iter()
         .find(|a| a.steam_id == steam_id)
         .map(|a| a.title.clone())
-        .ok_or_else(|| format!("Unknown addon Steam ID {steam_id}, launching with base game configuration."))
+        .ok_or_else(|| {
+            format!("Unknown addon Steam ID {steam_id}, launching with base game configuration.")
+        })
 }
 
 #[cfg(test)]
@@ -24,7 +26,10 @@ mod tests {
     use crate::config::model::Addon;
 
     fn addon(steam_id: u32, title: &str) -> Addon {
-        Addon { steam_id, title: title.into() }
+        Addon {
+            steam_id,
+            title: title.into(),
+        }
     }
 
     #[test]

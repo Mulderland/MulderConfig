@@ -60,59 +60,98 @@ mod tests {
 
     #[test]
     fn launch_when_exe_matches_original_exe() {
-        assert_eq!(resolve_mode("Game.exe", "Game.exe", &args(&[])), Mode::Launch);
+        assert_eq!(
+            resolve_mode("Game.exe", "Game.exe", &args(&[])),
+            Mode::Launch
+        );
     }
 
     #[test]
     fn launch_is_case_insensitive() {
-        assert_eq!(resolve_mode("game.exe", "GAME.EXE", &args(&[])), Mode::Launch);
-        assert_eq!(resolve_mode("GAME.EXE", "game.exe", &args(&[])), Mode::Launch);
+        assert_eq!(
+            resolve_mode("game.exe", "GAME.EXE", &args(&[])),
+            Mode::Launch
+        );
+        assert_eq!(
+            resolve_mode("GAME.EXE", "game.exe", &args(&[])),
+            Mode::Launch
+        );
     }
 
     #[test]
     fn launch_works_with_path_in_original_exe() {
         // original_exe may include a subdirectory: only the filename is compared
-        assert_eq!(resolve_mode("rebirth\\Biohazard.exe", "Biohazard.exe", &args(&[])), Mode::Launch);
+        assert_eq!(
+            resolve_mode("rebirth\\Biohazard.exe", "Biohazard.exe", &args(&[])),
+            Mode::Launch
+        );
     }
 
     #[test]
     fn mulderconfig_flag_on_original_exe_forces_config() {
-        assert_eq!(resolve_mode("Game.exe", "Game.exe", &args(&["-MulderConfig"])), Mode::Config);
+        assert_eq!(
+            resolve_mode("Game.exe", "Game.exe", &args(&["-MulderConfig"])),
+            Mode::Config
+        );
     }
 
     #[test]
     fn mulderconfig_flag_is_case_insensitive() {
-        assert_eq!(resolve_mode("Game.exe", "Game.exe", &args(&["-mulderconfig"])), Mode::Config);
-        assert_eq!(resolve_mode("Game.exe", "Game.exe", &args(&["-MULDERCONFIG"])), Mode::Config);
+        assert_eq!(
+            resolve_mode("Game.exe", "Game.exe", &args(&["-mulderconfig"])),
+            Mode::Config
+        );
+        assert_eq!(
+            resolve_mode("Game.exe", "Game.exe", &args(&["-MULDERCONFIG"])),
+            Mode::Config
+        );
     }
 
     #[test]
     fn apply_flag_ignored_on_original_exe() {
         // -apply only makes sense on MulderConfig.exe, not on the game exe
-        assert_eq!(resolve_mode("Game.exe", "Game.exe", &args(&["-apply"])), Mode::Launch);
+        assert_eq!(
+            resolve_mode("Game.exe", "Game.exe", &args(&["-apply"])),
+            Mode::Launch
+        );
     }
 
     // --- Running as MulderConfig.exe (or renamed) ---
 
     #[test]
     fn config_when_exe_does_not_match_original() {
-        assert_eq!(resolve_mode("Game.exe", "MulderConfig.exe", &args(&[])), Mode::Config);
+        assert_eq!(
+            resolve_mode("Game.exe", "MulderConfig.exe", &args(&[])),
+            Mode::Config
+        );
     }
 
     #[test]
     fn apply_flag_on_mulderconfig_exe_gives_apply() {
-        assert_eq!(resolve_mode("Game.exe", "MulderConfig.exe", &args(&["-apply"])), Mode::Apply);
+        assert_eq!(
+            resolve_mode("Game.exe", "MulderConfig.exe", &args(&["-apply"])),
+            Mode::Apply
+        );
     }
 
     #[test]
     fn apply_flag_is_case_insensitive() {
-        assert_eq!(resolve_mode("Game.exe", "MulderConfig.exe", &args(&["-Apply"])), Mode::Apply);
-        assert_eq!(resolve_mode("Game.exe", "MulderConfig.exe", &args(&["-APPLY"])), Mode::Apply);
+        assert_eq!(
+            resolve_mode("Game.exe", "MulderConfig.exe", &args(&["-Apply"])),
+            Mode::Apply
+        );
+        assert_eq!(
+            resolve_mode("Game.exe", "MulderConfig.exe", &args(&["-APPLY"])),
+            Mode::Apply
+        );
     }
 
     #[test]
     fn mulderconfig_flag_ignored_on_mulderconfig_exe() {
         // -MulderConfig only makes sense on the game exe, so ignored here (config anyway)
-        assert_eq!(resolve_mode("Game.exe", "MulderConfig.exe", &args(&["-MulderConfig"])), Mode::Config);
+        assert_eq!(
+            resolve_mode("Game.exe", "MulderConfig.exe", &args(&["-MulderConfig"])),
+            Mode::Config
+        );
     }
 }

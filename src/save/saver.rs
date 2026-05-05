@@ -9,8 +9,7 @@ impl SaveSaver {
         let content = serde_json::to_string_pretty(data)
             .map_err(|e| format!("Failed to serialize save: {e}"))?;
 
-        fs::write(path, &content)
-            .map_err(|e| format!("Failed to write save file: {e}"))?;
+        fs::write(path, &content).map_err(|e| format!("Failed to write save file: {e}"))?;
 
         Ok(())
     }

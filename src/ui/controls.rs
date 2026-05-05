@@ -1,10 +1,10 @@
-use native_windows_gui as nwg;
-use indexmap::IndexMap;
 use crate::{
     config::model::WhenGroup,
-    config::when_resolver::{match_when, Selections, SelectionValue},
+    config::when_resolver::{SelectionValue, Selections, match_when},
     save::{GroupSelections, SaveValue},
 };
+use indexmap::IndexMap;
+use native_windows_gui as nwg;
 
 pub struct RadioItem {
     pub value: String,
@@ -40,15 +40,21 @@ pub fn load_saved_state(selections: &GroupSelections, groups: &[Group]) {
                 }
             }
             Group::Checks { name, items } => {
-                let checked_vals: Vec<&str> = selections.get(name)
-                    .and_then(|v| if let SaveValue::Multiple(list) = v {
-                        Some(list.iter().map(|s| s.as_str()).collect())
-                    } else {
-                        None
+                let checked_vals: Vec<&str> = selections
+                    .get(name)
+                    .and_then(|v| {
+                        if let SaveValue::Multiple(list) = v {
+                            Some(list.iter().map(|s| s.as_str()).collect())
+                        } else {
+                            None
+                        }
                     })
                     .unwrap_or_default();
                 for item in items {
-                    let state = if checked_vals.iter().any(|v| v.eq_ignore_ascii_case(&item.value)) {
+                    let state = if checked_vals
+                        .iter()
+                        .any(|v| v.eq_ignore_ascii_case(&item.value))
+                    {
                         nwg::CheckBoxState::Checked
                     } else {
                         nwg::CheckBoxState::Unchecked
@@ -62,7 +68,9 @@ pub fn load_saved_state(selections: &GroupSelections, groups: &[Group]) {
 
 pub fn is_config_complete(groups: &[Group]) -> bool {
     groups.iter().all(|g| match g {
-        Group::Radios { items, .. } => items.iter().any(|i| i.ctrl.check_state() == nwg::RadioButtonState::Checked),
+        Group::Radios { items, .. } => items
+            .iter()
+            .any(|i| i.ctrl.check_state() == nwg::RadioButtonState::Checked),
         Group::Checks { .. } => true,
     })
 }
@@ -72,12 +80,16 @@ pub fn collect_selections_for_save(groups: &[Group]) -> GroupSelections {
     for group in groups {
         match group {
             Group::Radios { name, items } => {
-                if let Some(item) = items.iter().find(|i| i.ctrl.check_state() == nwg::RadioButtonState::Checked) {
+                if let Some(item) = items
+                    .iter()
+                    .find(|i| i.ctrl.check_state() == nwg::RadioButtonState::Checked)
+                {
                     map.insert(name.clone(), SaveValue::Single(item.value.clone()));
                 }
             }
             Group::Checks { name, items } => {
-                let checked: Vec<String> = items.iter()
+                let checked: Vec<String> = items
+                    .iter()
                     .filter(|i| i.ctrl.check_state() == nwg::CheckBoxState::Checked)
                     .map(|i| i.value.clone())
                     .collect();
@@ -91,16 +103,23 @@ pub fn collect_selections_for_save(groups: &[Group]) -> GroupSelections {
 pub fn apply_constraints(title: &str, groups: &[Group]) {
     // 1. Build current selections from control states
     let mut selections: Selections = Selections::new();
-    selections.insert("Title".to_string(), SelectionValue::Single(title.to_string()));
+    selections.insert(
+        "Title".to_string(),
+        SelectionValue::Single(title.to_string()),
+    );
     for group in groups {
         match group {
             Group::Radios { name, items } => {
-                if let Some(item) = items.iter().find(|i| i.ctrl.check_state() == nwg::RadioButtonState::Checked) {
+                if let Some(item) = items
+                    .iter()
+                    .find(|i| i.ctrl.check_state() == nwg::RadioButtonState::Checked)
+                {
                     selections.insert(name.clone(), SelectionValue::Single(item.value.clone()));
                 }
             }
             Group::Checks { name, items } => {
-                let checked: Vec<String> = items.iter()
+                let checked: Vec<String> = items
+                    .iter()
                     .filter(|i| i.ctrl.check_state() == nwg::CheckBoxState::Checked)
                     .map(|i| i.value.clone())
                     .collect();

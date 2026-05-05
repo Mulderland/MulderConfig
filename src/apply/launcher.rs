@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::model::ConfigModel;
-use crate::config::when_resolver::{match_when, Selections};
+use crate::config::when_resolver::{Selections, match_when};
 
 use super::exe_replacer;
 
@@ -20,9 +20,10 @@ fn resolve_launch(config: &ConfigModel, selected: &Selections) -> ResolvedLaunch
 
     for rule in &config.actions.launch {
         if let Some(when) = &rule.when
-            && !match_when(when, selected) {
-                continue;
-            }
+            && !match_when(when, selected)
+        {
+            continue;
+        }
         // Last match wins for exec
         if let Some(exec) = &rule.exec {
             exe = resolve_path(&exec.name);
@@ -39,7 +40,12 @@ fn resolve_launch(config: &ConfigModel, selected: &Selections) -> ResolvedLaunch
         }
     }
 
-    ResolvedLaunch { exe, work_dir, wait, args }
+    ResolvedLaunch {
+        exe,
+        work_dir,
+        wait,
+        args,
+    }
 }
 
 pub fn launch(config: &ConfigModel, selected: &Selections) -> Result<(), String> {
@@ -56,7 +62,9 @@ pub fn launch(config: &ConfigModel, selected: &Selections) -> Result<(), String>
         .map_err(|e| format!("Failed to launch '{}': {e}", resolved.exe.display()))?;
 
     if resolved.wait {
-        child.wait().map_err(|e| format!("Process wait failed: {e}"))?;
+        child
+            .wait()
+            .map_err(|e| format!("Process wait failed: {e}"))?;
     }
 
     Ok(())
@@ -242,7 +250,8 @@ mod tests {
     fn resolve_path_expands_env_vars_in_exec_name() {
         // %SystemRoot% is always set on Windows (e.g. C:\Windows).
         let sys = std::env::var("SystemRoot").unwrap();
-        let json = format!(r#"
+        let json = format!(
+            r#"
         {{
           "game": {{ "title": "Test", "originalExe": "Game.exe" }},
           "optionGroups": [],
@@ -255,12 +264,16 @@ mod tests {
             "operations": []
           }}
         }}
-        "#);
+        "#
+        );
 
         let config = parse_config(&json);
         let resolved = resolve_launch(&config, &sel(&[]));
 
         let expected = PathBuf::from(format!("{}\\System32\\notepad.exe", sys));
-        assert_eq!(resolved.exe, expected, "%%SystemRoot%% in exec.name should be expanded");
+        assert_eq!(
+            resolved.exe, expected,
+            "%%SystemRoot%% in exec.name should be expanded"
+        );
     }
 }

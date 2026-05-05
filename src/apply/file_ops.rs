@@ -1,25 +1,26 @@
 use std::path::{Path, PathBuf};
 
-use regex_lite::Regex;
 use crate::config::model::OperationAction;
-use crate::config::when_resolver::{match_when, Selections};
+use crate::config::when_resolver::{Selections, match_when};
+use regex_lite::Regex;
 
 pub fn execute_operations(operations: &[OperationAction], selected: &Selections) -> Vec<String> {
     let mut errors = Vec::new();
     for action in operations {
         if let Some(when) = &action.when
-            && !match_when(when, selected) {
-                continue;
-            }
+            && !match_when(when, selected)
+        {
+            continue;
+        }
         let result = match action.operation.to_lowercase().as_str() {
-            "setreadonly"   => exec_set_readonly(action, true),
+            "setreadonly" => exec_set_readonly(action, true),
             "removereadonly" => exec_set_readonly(action, false),
             "rename" | "move" => exec_move(action),
-            "copy"          => exec_copy(action),
-            "delete"        => exec_delete(action),
-            "replaceline"   => exec_replace_line(action),
-            "removeline"    => exec_remove_line(action),
-            "replacetext"   => exec_replace_text(action),
+            "copy" => exec_copy(action),
+            "delete" => exec_delete(action),
+            "replaceline" => exec_replace_line(action),
+            "removeline" => exec_remove_line(action),
+            "replacetext" => exec_replace_text(action),
             other => Err(format!("Unknown operation: {other}")),
         };
         if let Err(e) = result {
@@ -76,10 +77,14 @@ pub fn expand_env_vars(s: &str) -> String {
 }
 
 fn resolve_files(files: &Option<Vec<String>>) -> Vec<PathBuf> {
-    let Some(list) = files else { return Vec::new(); };
+    let Some(list) = files else {
+        return Vec::new();
+    };
     let mut out = Vec::new();
     for f in list {
-        if f.is_empty() { continue; }
+        if f.is_empty() {
+            continue;
+        }
         let p = resolve_path(f);
         if p.exists() {
             out.push(p);
@@ -93,13 +98,19 @@ fn resolve_files(files: &Option<Vec<String>>) -> Vec<PathBuf> {
 // ── Operations ────────────────────────────────────────────────────────────────
 
 fn exec_set_readonly(action: &OperationAction, read_only: bool) -> Result<(), String> {
-    let files = action.files.as_ref()
+    let files = action
+        .files
+        .as_ref()
         .filter(|v| !v.is_empty())
         .ok_or("Missing 'files' for setReadOnly/removeReadOnly.")?;
     for f in files {
-        if f.is_empty() { continue; }
+        if f.is_empty() {
+            continue;
+        }
         let p = resolve_path(f);
-        if !p.exists() { continue; } // idempotent
+        if !p.exists() {
+            continue;
+        } // idempotent
         let meta = std::fs::metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?;
         let mut perms = meta.permissions();
         perms.set_readonly(read_only);
@@ -109,27 +120,37 @@ fn exec_set_readonly(action: &OperationAction, read_only: bool) -> Result<(), St
 }
 
 fn exec_move(action: &OperationAction) -> Result<(), String> {
-    let src = action.source.as_deref()
+    let src = action
+        .source
+        .as_deref()
         .filter(|s| !s.is_empty())
         .ok_or("Missing 'source' for rename/move.")?;
-    let dst = action.target.as_deref()
+    let dst = action
+        .target
+        .as_deref()
         .filter(|s| !s.is_empty())
         .ok_or("Missing 'target' for rename/move.")?;
     let src = resolve_path(src);
     let dst = resolve_path(dst);
-    if !src.exists() { return Ok(()); } // idempotent
+    if !src.exists() {
+        return Ok(());
+    } // idempotent
     if !same_drive(&src, &dst) {
         return Err(format!(
             "Cannot move '{}' to '{}': source and destination are on different drives.",
-            src.display(), dst.display()
+            src.display(),
+            dst.display()
         ));
     }
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{e}"))?;
     }
     // Remove existing destination
-    if dst.is_file() { std::fs::remove_file(&dst).map_err(|e| format!("{e}"))?; }
-    else if dst.is_dir() { std::fs::remove_dir_all(&dst).map_err(|e| format!("{e}"))?; }
+    if dst.is_file() {
+        std::fs::remove_file(&dst).map_err(|e| format!("{e}"))?;
+    } else if dst.is_dir() {
+        std::fs::remove_dir_all(&dst).map_err(|e| format!("{e}"))?;
+    }
     std::fs::rename(&src, &dst).map_err(|e| format!("{e}"))
 }
 
@@ -138,15 +159,21 @@ fn same_drive(a: &Path, b: &Path) -> bool {
 }
 
 fn exec_copy(action: &OperationAction) -> Result<(), String> {
-    let src = action.source.as_deref()
+    let src = action
+        .source
+        .as_deref()
         .filter(|s| !s.is_empty())
         .ok_or("Missing 'source' for copy.")?;
-    let dst = action.target.as_deref()
+    let dst = action
+        .target
+        .as_deref()
         .filter(|s| !s.is_empty())
         .ok_or("Missing 'target' for copy.")?;
     let src = resolve_path(src);
     let dst = resolve_path(dst);
-    if !src.exists() { return Ok(()); } // idempotent
+    if !src.exists() {
+        return Ok(());
+    } // idempotent
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("{e}"))?;
     }
@@ -156,7 +183,9 @@ fn exec_copy(action: &OperationAction) -> Result<(), String> {
 }
 
 fn exec_delete(action: &OperationAction) -> Result<(), String> {
-    let src = action.source.as_deref()
+    let src = action
+        .source
+        .as_deref()
         .filter(|s| !s.is_empty())
         .ok_or("Missing 'source' for delete.")?;
     let p = resolve_path(src);
@@ -167,10 +196,14 @@ fn exec_delete(action: &OperationAction) -> Result<(), String> {
 }
 
 fn exec_replace_line(action: &OperationAction) -> Result<(), String> {
-    let pattern = action.pattern.as_deref()
+    let pattern = action
+        .pattern
+        .as_deref()
         .filter(|s| !s.is_empty())
         .ok_or("Missing 'pattern' for replaceLine.")?;
-    let replacement = action.replacement.as_deref()
+    let replacement = action
+        .replacement
+        .as_deref()
         .ok_or("Missing 'replacement' for replaceLine.")?;
     let re = Regex::new(&format!("(?i){pattern}"))
         .map_err(|e| format!("Invalid regex pattern '{pattern}': {e}"))?;
@@ -187,30 +220,34 @@ fn exec_replace_line(action: &OperationAction) -> Result<(), String> {
 }
 
 fn exec_remove_line(action: &OperationAction) -> Result<(), String> {
-    let pattern = action.pattern.as_deref()
+    let pattern = action
+        .pattern
+        .as_deref()
         .filter(|s| !s.is_empty())
         .ok_or("Missing 'pattern' for removeLine.")?;
     let re = Regex::new(&format!("(?i){pattern}"))
         .map_err(|e| format!("Invalid regex pattern '{pattern}': {e}"))?;
     for path in resolve_files(&action.files) {
-        filter_lines_in_file(&path, &re, &[])
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        filter_lines_in_file(&path, &re, &[]).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(())
 }
 
 fn exec_replace_text(action: &OperationAction) -> Result<(), String> {
-    let search = action.search.as_deref()
+    let search = action
+        .search
+        .as_deref()
         .ok_or("Missing 'search' for replaceText.")?;
-    let replacement = action.replacement.as_deref()
+    let replacement = action
+        .replacement
+        .as_deref()
         .ok_or("Missing 'replacement' for replaceText.")?;
     for path in resolve_files(&action.files) {
-        let content = std::fs::read_to_string(&path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let content =
+            std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let new_content = content.replace(search, replacement);
         if new_content != content {
-            std::fs::write(&path, new_content)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            std::fs::write(&path, new_content).map_err(|e| format!("{}: {e}", path.display()))?;
         }
     }
     Ok(())
@@ -222,7 +259,11 @@ fn filter_lines_in_file(path: &Path, re: &Regex, replacement_lines: &[&str]) -> 
     let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
 
     // Detect the dominant line ending so we can preserve it.
-    let eol = if content.contains("\r\n") { "\r\n" } else { "\n" };
+    let eol = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
 
     // split('\n') on a file ending with '\n' always produces a trailing "".
     // We peel that off, process the real lines, then re-add the trailing EOL
@@ -267,7 +308,10 @@ fn unescape(s: &str) -> String {
                 Some('n') => out.push('\n'),
                 Some('t') => out.push('\t'),
                 Some('r') => out.push('\r'),
-                Some(other) => { out.push('\\'); out.push(other); }
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
                 None => out.push('\\'),
             }
         } else {
@@ -324,8 +368,7 @@ mod tests {
 
     #[test]
     fn move_directory_moves_contents() {
-        let root = std::env::temp_dir()
-            .join(format!("mulderconfig_test_{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("mulderconfig_test_{}", std::process::id()));
         let source_dir = root.join("srcDir");
         let target_dir = root.join("dstDir");
         std::fs::create_dir_all(&source_dir).unwrap();
@@ -342,7 +385,10 @@ mod tests {
         assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
         assert!(!source_dir.exists(), "Source should not exist after move");
         assert!(target_dir.exists(), "Target should exist after move");
-        assert!(target_dir.join("a.txt").exists(), "File should be in target");
+        assert!(
+            target_dir.join("a.txt").exists(),
+            "File should be in target"
+        );
 
         std::fs::remove_dir_all(&root).ok();
     }
@@ -351,8 +397,8 @@ mod tests {
 
     #[test]
     fn copy_creates_missing_parent_dir() {
-        let root = std::env::temp_dir()
-            .join(format!("mulderconfig_copy_test_{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("mulderconfig_copy_test_{}", std::process::id()));
         let src_file = root.join("src.txt");
         let dst_file = root.join("nested").join("subdir").join("dst.txt");
         std::fs::create_dir_all(&root).unwrap();
@@ -377,7 +423,10 @@ mod tests {
 
     #[test]
     fn same_drive_identical_root() {
-        assert!(same_drive(Path::new("C:\\foo\\a.txt"), Path::new("C:\\bar\\b.txt")));
+        assert!(same_drive(
+            Path::new("C:\\foo\\a.txt"),
+            Path::new("C:\\bar\\b.txt")
+        ));
     }
 
     #[test]
@@ -486,7 +535,10 @@ mod tests {
         let re = Regex::new("(?i)no match here").unwrap();
         filter_lines_in_file(&path, &re, &[]).unwrap();
         let modified_after = std::fs::metadata(&path).unwrap().modified().unwrap();
-        assert_eq!(modified_before, modified_after, "file should not be written when no match");
+        assert_eq!(
+            modified_before, modified_after,
+            "file should not be written when no match"
+        );
     }
 
     #[test]
@@ -538,8 +590,7 @@ mod tests {
         assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
         let result = std::fs::read(&path).unwrap();
         assert_eq!(
-            result,
-            b"before\r\nAntiAliasing = 8x\r\nAAMethod = FXAA\r\nafter\r\n",
+            result, b"before\r\nAntiAliasing = 8x\r\nAAMethod = FXAA\r\nafter\r\n",
             "Replacement lines must be separated by \\r\\n in a CRLF file"
         );
     }

@@ -2,14 +2,17 @@ pub mod exe_replacer;
 pub mod file_ops;
 pub mod launcher;
 
-use crate::context::AppContext;
 use crate::config::when_resolver::{SelectionValue, Selections};
+use crate::context::AppContext;
 use crate::save::SaveValue;
 
 /// Converts the save-format selections (+ injects "Title") into WhenResolver selections.
 fn to_selections(ctx: &AppContext) -> Selections {
     let mut sel = Selections::new();
-    sel.insert("Title".to_string(), SelectionValue::Single(ctx.active_title.clone()));
+    sel.insert(
+        "Title".to_string(),
+        SelectionValue::Single(ctx.active_title.clone()),
+    );
     for (k, v) in &ctx.selections {
         let sv = match v {
             SaveValue::Single(s) => SelectionValue::Single(s.clone()),
@@ -26,10 +29,12 @@ fn to_selections(ctx: &AppContext) -> Selections {
 pub fn apply(ctx: &AppContext) -> Vec<String> {
     let selected = to_selections(ctx);
     let mut errors = file_ops::execute_operations(&ctx.config.actions.operations, &selected);
-    if !ctx.config.actions.launch.is_empty() && !exe_replacer::is_replaced(&ctx.config)
-        && let Err(e) = exe_replacer::replace(&ctx.config) {
-            errors.push(e);
-        }
+    if !ctx.config.actions.launch.is_empty()
+        && !exe_replacer::is_replaced(&ctx.config)
+        && let Err(e) = exe_replacer::replace(&ctx.config)
+    {
+        errors.push(e);
+    }
     errors
 }
 

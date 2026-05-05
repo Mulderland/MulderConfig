@@ -46,7 +46,7 @@ fn main() {
     };
 
     let active_title = config.addons.as_deref()
-        .and_then(|addons| detect_addon(addons))
+        .and_then(detect_addon)
         .unwrap_or_else(|| config.game.title.clone());
 
     let ctx = AppContext::new(config, save_data, SAVE_PATH.to_string(), active_title);

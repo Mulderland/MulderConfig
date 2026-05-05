@@ -32,12 +32,12 @@ enum ConditionOperator {
 }
 
 fn parse_key(raw_key: &str) -> (ConditionOperator, &str) {
-    if raw_key.starts_with("!*") {
-        (ConditionOperator::NotContains, &raw_key[2..])
-    } else if raw_key.starts_with('*') {
-        (ConditionOperator::Contains, &raw_key[1..])
-    } else if raw_key.starts_with('!') {
-        (ConditionOperator::NotEquals, &raw_key[1..])
+    if let Some(s) = raw_key.strip_prefix("!*") {
+        (ConditionOperator::NotContains, s)
+    } else if let Some(s) = raw_key.strip_prefix('*') {
+        (ConditionOperator::Contains, s)
+    } else if let Some(s) = raw_key.strip_prefix('!') {
+        (ConditionOperator::NotEquals, s)
     } else {
         (ConditionOperator::Equals, raw_key)
     }

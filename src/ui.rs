@@ -64,7 +64,7 @@ pub fn run(ctx: AppContext) {
     chrome::apply_icon(&app.window);
 
     // --- Addon combo ---
-    let has_addons = ctx.config.addons.as_ref().map_or(false, |a| !a.is_empty());
+    let has_addons = ctx.config.addons.as_ref().is_some_and(|a| !a.is_empty());
     let mut y: i32 = MARGIN;
 
     let mut addon_titles: Vec<String> = vec![ctx.config.game.title.clone()];
@@ -95,8 +95,8 @@ pub fn run(ctx: AppContext) {
     // --- Bind event handlers ---
     // WM_COMMAND (BN_CLICKED) goes from each radio/checkbox to its direct parent (the Frame).
     // So we subclass each Frame, not the individual controls.
-    let frame_handles: Vec<nwg::ControlHandle> = frames.iter().map(|f| f.handle.clone()).collect();
-    let window_handle = app.window.handle.clone();
+    let frame_handles: Vec<nwg::ControlHandle> = frames.iter().map(|f| f.handle).collect();
+    let window_handle = app.window.handle;
 
     // Wrap AppContext in Rc<RefCell> for shared mutation across closures
     let ctx_rc: Rc<RefCell<AppContext>> = Rc::new(RefCell::new(ctx));
@@ -122,8 +122,8 @@ pub fn run(ctx: AppContext) {
         })
         .collect();
 
-    let save_handle = app.save_button.handle.clone();
-    let apply_handle = app.apply_button.handle.clone();
+    let save_handle = app.save_button.handle;
+    let apply_handle = app.apply_button.handle;
 
     // Window-level handler: combo selection + save button click
     const CB_GETCURSEL: u32 = 0x0147;

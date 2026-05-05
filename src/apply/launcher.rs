@@ -19,11 +19,10 @@ fn resolve_launch(config: &ConfigModel, selected: &Selections) -> ResolvedLaunch
     let mut args: Vec<String> = Vec::new();
 
     for rule in &config.actions.launch {
-        if let Some(when) = &rule.when {
-            if !match_when(when, selected) {
+        if let Some(when) = &rule.when
+            && !match_when(when, selected) {
                 continue;
             }
-        }
         // Last match wins for exec
         if let Some(exec) = &rule.exec {
             exe = resolve_path(&exec.name);

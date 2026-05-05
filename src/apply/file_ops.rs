@@ -7,11 +7,10 @@ use crate::config::when_resolver::{match_when, Selections};
 pub fn execute_operations(operations: &[OperationAction], selected: &Selections) -> Vec<String> {
     let mut errors = Vec::new();
     for action in operations {
-        if let Some(when) = &action.when {
-            if !match_when(when, selected) {
+        if let Some(when) = &action.when
+            && !match_when(when, selected) {
                 continue;
             }
-        }
         let result = match action.operation.to_lowercase().as_str() {
             "setreadonly"   => exec_set_readonly(action, true),
             "removereadonly" => exec_set_readonly(action, false),

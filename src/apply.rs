@@ -26,11 +26,10 @@ fn to_selections(ctx: &AppContext) -> Selections {
 pub fn apply(ctx: &AppContext) -> Vec<String> {
     let selected = to_selections(ctx);
     let mut errors = file_ops::execute_operations(&ctx.config.actions.operations, &selected);
-    if !ctx.config.actions.launch.is_empty() && !exe_replacer::is_replaced(&ctx.config) {
-        if let Err(e) = exe_replacer::replace(&ctx.config) {
+    if !ctx.config.actions.launch.is_empty() && !exe_replacer::is_replaced(&ctx.config)
+        && let Err(e) = exe_replacer::replace(&ctx.config) {
             errors.push(e);
         }
-    }
     errors
 }
 

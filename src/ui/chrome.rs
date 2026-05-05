@@ -75,6 +75,7 @@ pub fn create_fonts() -> AppFonts {
 
 pub fn apply_icon(window: &nwg::Window) {
     if let nwg::ControlHandle::Hwnd(hwnd) = window.handle {
+        #[allow(clippy::manual_dangling_ptr)] // 1 is a resource ID (MAKEINTRESOURCE), not a real pointer
         let hicon = unsafe { LoadIconW(GetModuleHandleW(std::ptr::null()), 1 as *const u16) };
         if !hicon.is_null() {
             unsafe {
@@ -108,7 +109,7 @@ pub fn apply_theme(window: &nwg::Window, frames: &[nwg::Frame]) {
         }
         None
     }).ok();
-    std::mem::forget(_theme_win);
+    let _ = _theme_win; // RawEventHandler has no Drop — handler stays registered at OS level
 
     // Frame backgrounds + radio/checkbox colors
     let _theme_frames: Vec<_> = frames.iter().enumerate().map(|(i, frame)| {

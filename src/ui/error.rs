@@ -23,5 +23,5 @@ pub fn ask_delete_save(msg: &str) -> bool {
     let result = unsafe {
         MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_YESNO | MB_ICONWARNING)
     };
-    result == IDYES as i32
+    result == IDYES
 }

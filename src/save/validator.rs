@@ -19,7 +19,7 @@ impl SaveValidator {
                     let radios = group.radios.as_ref().unwrap();
                     match saved {
                         SaveValue::Single(val) => {
-                            if !radios.iter().any(|r| &r.value == val) {
+                            if !radios.iter().any(|r| r.value.eq_ignore_ascii_case(val)) {
                                 return Err(format!(
                                     "Invalid radio value '{}' for group '{}'",
                                     val, group.name
@@ -40,7 +40,7 @@ impl SaveValidator {
                     match saved {
                         SaveValue::Multiple(vals) => {
                             for val in vals {
-                                if !checkboxes.iter().any(|c| &c.value == val) {
+                                if !checkboxes.iter().any(|c| c.value.eq_ignore_ascii_case(val)) {
                                     return Err(format!(
                                         "Invalid checkbox value '{}' for group '{}'",
                                         val, group.name
@@ -159,6 +159,36 @@ mod tests {
         }]);
         let save = make_save(&[("Mods", SaveValue::Multiple(vec!["A".into(), "B".into()]))]);
         assert!(SaveValidator::validate(&save, &config).is_err());
+    }
+
+    #[test]
+    fn valid_when_radio_value_differs_only_in_case() {
+        let config = make_config(vec![OptionGroup {
+            name: "Renderer".into(),
+            kind: OptionGroupType::RadioGroup,
+            radios: Some(vec![
+                Radio { value: "DX9".into(), disabled_when: None },
+                Radio { value: "DX11".into(), disabled_when: None },
+            ]),
+            checkboxes: None,
+        }]);
+        let save = make_save(&[("Renderer", SaveValue::Single("dx9".into()))]);
+        assert!(SaveValidator::validate(&save, &config).is_ok());
+    }
+
+    #[test]
+    fn valid_when_checkbox_value_differs_only_in_case() {
+        let config = make_config(vec![OptionGroup {
+            name: "Mods".into(),
+            kind: OptionGroupType::CheckboxGroup,
+            radios: None,
+            checkboxes: Some(vec![
+                Checkbox { value: "ModA".into(), disabled_when: None },
+                Checkbox { value: "ModB".into(), disabled_when: None },
+            ]),
+        }]);
+        let save = make_save(&[("Mods", SaveValue::Multiple(vec!["moda".into(), "MODB".into()]))]);
+        assert!(SaveValidator::validate(&save, &config).is_ok());
     }
 
     #[test]

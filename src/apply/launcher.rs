@@ -64,7 +64,8 @@ pub fn launch(config: &ConfigModel, selected: &Selections) -> Result<(), String>
 }
 
 fn resolve_path(path: &str) -> PathBuf {
-    let p = Path::new(path);
+    let expanded = super::file_ops::expand_env_vars(path);
+    let p = Path::new(&expanded);
     if p.is_absolute() {
         p.to_path_buf()
     } else {
@@ -236,5 +237,31 @@ mod tests {
 
         assert_eq!(resolved.exe.file_name().unwrap(), "game.exe");
         assert_eq!(resolved.args, vec!["-dx9"]);
+    }
+
+    #[test]
+    fn resolve_path_expands_env_vars_in_exec_name() {
+        // %SystemRoot% is always set on Windows (e.g. C:\Windows).
+        let sys = std::env::var("SystemRoot").unwrap();
+        let json = format!(r#"
+        {{
+          "game": {{ "title": "Test", "originalExe": "Game.exe" }},
+          "optionGroups": [],
+          "actions": {{
+            "launch": [
+              {{
+                "exec": {{ "name": "%SystemRoot%\\System32\\notepad.exe", "workDir": ".\\" }}
+              }}
+            ],
+            "operations": []
+          }}
+        }}
+        "#);
+
+        let config = parse_config(&json);
+        let resolved = resolve_launch(&config, &sel(&[]));
+
+        let expected = PathBuf::from(format!("{}\\System32\\notepad.exe", sys));
+        assert_eq!(resolved.exe, expected, "%%SystemRoot%% in exec.name should be expanded");
     }
 }

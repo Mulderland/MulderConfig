@@ -51,7 +51,7 @@ fn resolve_path(path: &str) -> PathBuf {
     }
 }
 
-fn expand_env_vars(s: &str) -> String {
+pub fn expand_env_vars(s: &str) -> String {
     let mut result = String::new();
     let mut rest = s;
     while let Some(start) = rest.find('%') {

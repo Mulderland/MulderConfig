@@ -133,7 +133,7 @@ impl ConfigValidator {
                     if op.search.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
                         return Err("Operation 'replaceText' requires search".into());
                     }
-                    if op.replacement.as_ref().map(|s| s.trim().is_empty()).unwrap_or(true) {
+                    if op.replacement.is_none() {
                         return Err("Operation 'replaceText' requires replacement".into());
                     }
                 }
@@ -320,6 +320,23 @@ mod tests {
             pattern: None,
             search: None,
             replacement: None,
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_ok());
+    }
+
+    #[test]
+    fn valid_when_replace_text_has_empty_replacement() {
+        // empty replacement is a valid "delete all occurrences of search text" use case
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "replaceText".into(),
+            source: None,
+            target: None,
+            files: Some(vec!["Fallout.ini".into()]),
+            pattern: None,
+            search: Some("OldText".into()),
+            replacement: Some("".into()),
         }];
         assert!(ConfigValidator::validate(&cfg).is_ok());
     }

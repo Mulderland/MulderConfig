@@ -11,18 +11,15 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
-          dotnet-version: 8.x
+          targets: x86_64-pc-windows-msvc
 
-      - name: Restore dependencies
-        run: dotnet restore
-
-      - name: Run unit tests
-        run: dotnet test .\Tests\MulderConfigTests.csproj -c Release --no-restore
+      - name: Run tests
+        run: cargo test
 
       - name: Generate Version
         id: generate_version
@@ -42,29 +39,23 @@ jobs:
           Write-Host "Generated version: $version"
           echo version=$version >> $env:GITHUB_OUTPUT
 
-      - name: Publish (framework-dependent, single file)
-        run: dotnet publish ./MulderConfig.csproj `
-               -c Release `
-               -r win-x64 `
-               --self-contained false `
-               -p:SelfContained=false `
-               -p:PublishSingleFile=true `
-               -p:DebugType=none `
-               -p:Version=${{ steps.generate_version.outputs.version }} `
-               -o publish
+      - name: Compile executable
+        env:
+          APP_VERSION: ${{ steps.generate_version.outputs.version }}
+        run: cargo build --release
 
       - name: Sign executable
         shell: pwsh
         run: |
           [Byte[]] $bytes = [System.Convert]::FromBase64String("${{ secrets.CERTIFICATE_BASE64 }}")
           [IO.File]::WriteAllBytes("mulderload.pfx", $bytes)
-          Start-Process "C:/Program Files (x86)/Microsoft SDKs/ClickOnce/SignTool/signtool.exe" "sign /f mulderload.pfx /p ${{ secrets.CERTIFICATE_PASSWORD }} /t http://timestamp.digicert.com /fd sha256 publish/MulderConfig.exe" -PassThru -Wait
+          Start-Process "C:/Program Files (x86)/Microsoft SDKs/ClickOnce/SignTool/signtool.exe" "sign /f mulderload.pfx /p ${{ secrets.CERTIFICATE_PASSWORD }} /t http://timestamp.digicert.com /fd sha256 target/release/MulderConfig.exe" -PassThru -Wait
 
       - name: Create Release
-        uses: softprops/action-gh-release@v2.3.3
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.generate_version.outputs.version }}
-          files: publish/MulderConfig.exe
+          files: target/release/MulderConfig.exe
 
 permissions:
   contents: write

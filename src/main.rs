@@ -16,14 +16,25 @@ use save::loader::SaveLoader;
 use save::validator::SaveValidator;
 use ui::error::{ask_delete_save, fatal};
 
-const SAVE_PATH: &str = "MulderConfig.save.json";
+const CONFIG_FILE: &str = "MulderConfig.json";
+const SAVE_FILE: &str = "MulderConfig.save.json";
+
+fn exe_relative(filename: &str) -> std::path::PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join(filename)))
+        .unwrap_or_else(|| std::path::PathBuf::from(filename))
+}
 
 fn main() {
-    let config = ConfigLoader::load("MulderConfig.json")
+    let config_path = exe_relative(CONFIG_FILE);
+    let save_path = exe_relative(SAVE_FILE);
+
+    let config = ConfigLoader::load(&config_path.to_string_lossy())
         .unwrap_or_else(|e| fatal(&format!("Failed to load config:\n{e}")));
 
-    let save_data = if std::path::Path::new(SAVE_PATH).exists() {
-        let data = SaveLoader::load(SAVE_PATH)
+    let save_data = if save_path.exists() {
+        let data = SaveLoader::load(&save_path.to_string_lossy())
             .unwrap_or_else(|e| fatal(&format!("Failed to load save file:\n{e}")));
         match SaveValidator::validate(&data, &config) {
             Ok(()) => data,
@@ -32,7 +43,7 @@ fn main() {
                     "Save file is invalid:\n{e}\n\nDelete the save file and continue?\n(Choosing No will close the application)"
                 );
                 if ask_delete_save(&msg) {
-                    std::fs::remove_file(SAVE_PATH)
+                    std::fs::remove_file(&save_path)
                         .unwrap_or_else(|e| fatal(&format!("Failed to delete save file:\n{e}")));
                     Default::default()
                 } else {
@@ -56,7 +67,7 @@ fn main() {
         },
     };
 
-    let ctx = AppContext::new(config, save_data, SAVE_PATH.to_string(), active_title);
+    let ctx = AppContext::new(config, save_data, save_path.to_string_lossy().into_owned(), active_title);
 
     let mode = detect_mode(&ctx.config.game.original_exe);
 

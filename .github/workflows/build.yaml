@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+      - pre/**
+  pull_request: {}
 
 jobs:
   build:
@@ -25,7 +27,12 @@ jobs:
         id: generate_version
         shell: pwsh
         run: |
-          $base = Get-Date -Format "yy.MM"
+          $isPre = "${{ github.ref_name }}" -ne "main"
+          if ($isPre) {
+            $base = Get-Date -Format "yy.00"
+          } else {
+            $base = Get-Date -Format "yy.MM"
+          }
           git fetch --tags
           $tags = git tag -l "$base.*"
           Write-Host "Tags: $($tags -join ', ')"
@@ -38,6 +45,7 @@ jobs:
           $version = "$base.$next"
           Write-Host "Generated version: $version"
           echo version=$version >> $env:GITHUB_OUTPUT
+          echo is_pre=$($isPre.ToString().ToLower()) >> $env:GITHUB_OUTPUT
 
       - name: Compile executable
         env:
@@ -54,8 +62,25 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.generate_version.outputs.version }}
           files: target/release/MulderConfig.exe
+          prerelease: ${{ steps.generate_version.outputs.is_pre }}
+          tag_name: ${{ steps.generate_version.outputs.version }}
+
+      - name: Cleanup old pre-releases
+        if: steps.generate_version.outputs.is_pre == 'true'
+        shell: pwsh
+        run: |
+          $old = gh release list --limit 100 --json tagName,isPrerelease,createdAt |
+            ConvertFrom-Json |
+            Where-Object { $_.isPrerelease } |
+            Sort-Object createdAt |
+            Select-Object -SkipLast 10
+          foreach ($r in $old) {
+            Write-Host "Deleting old pre-release: $($r.tagName)"
+            gh release delete $r.tagName --cleanup-tag --yes
+          }
+        env:
+          GH_TOKEN: ${{ github.token }}
 
 permissions:
   contents: write

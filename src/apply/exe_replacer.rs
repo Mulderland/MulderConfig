@@ -5,6 +5,18 @@ use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
 };
 
+/// Returns true if the file contains the UTF-16 string "MulderConfig" in its PE resources.
+fn is_mulder_config(path: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    let needle: Vec<u8> = "MulderConfig"
+        .encode_utf16()
+        .flat_map(|c| c.to_le_bytes())
+        .collect();
+    bytes.windows(needle.len()).any(|w| w == needle.as_slice())
+}
+
 pub struct ExePaths {
     pub original: PathBuf,        // Game.exe (becomes a hard link after apply)
     pub original_backup: PathBuf, // Game_o.exe (original game exe, preserved)
@@ -61,6 +73,8 @@ fn same_file(a: &Path, b: &Path) -> std::io::Result<bool> {
 /// Replaces Game.exe with a hard link to this exe.
 /// Original Game.exe is renamed to Game_o.exe.
 /// If a stale backup already exists (e.g. after a launcher update), it is removed first.
+/// If Game.exe is itself a MulderConfig build (legacy C# migration), it is deleted instead
+/// of being preserved as backup, to avoid overwriting the real Game_o.exe.
 pub fn replace(config: &ConfigModel) -> Result<(), String> {
     let paths = get_paths(config);
     if !paths.original.exists() {
@@ -69,21 +83,30 @@ pub fn replace(config: &ConfigModel) -> Result<(), String> {
             paths.original.display()
         ));
     }
-    if paths.original_backup.exists() {
-        std::fs::remove_file(&paths.original_backup).map_err(|e| {
+
+    if is_mulder_config(&paths.original) {
+        // original is a legacy MulderConfig — discard it, keep the existing backup
+        std::fs::remove_file(&paths.original).map_err(|e| {
+            format!("Failed to remove legacy MulderConfig '{}': {e}", paths.original.display())
+        })?;
+    } else {
+        if paths.original_backup.exists() {
+            std::fs::remove_file(&paths.original_backup).map_err(|e| {
+                format!(
+                    "Failed to remove stale backup '{}': {e}",
+                    paths.original_backup.display()
+                )
+            })?;
+        }
+        std::fs::rename(&paths.original, &paths.original_backup).map_err(|e| {
             format!(
-                "Failed to remove stale backup '{}': {e}",
+                "Failed to rename '{}' to '{}': {e}",
+                paths.original.display(),
                 paths.original_backup.display()
             )
         })?;
     }
-    std::fs::rename(&paths.original, &paths.original_backup).map_err(|e| {
-        format!(
-            "Failed to rename '{}' to '{}': {e}",
-            paths.original.display(),
-            paths.original_backup.display()
-        )
-    })?;
+
     std::fs::hard_link(&paths.mulder_config, &paths.original).map_err(|e| {
         let _ = std::fs::rename(&paths.original_backup, &paths.original);
         format!("Failed to create hard link: {e}")

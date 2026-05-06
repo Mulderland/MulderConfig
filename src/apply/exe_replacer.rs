@@ -87,7 +87,10 @@ pub fn replace(config: &ConfigModel) -> Result<(), String> {
     if is_mulder_config(&paths.original) {
         // original is a legacy MulderConfig — discard it, keep the existing backup
         std::fs::remove_file(&paths.original).map_err(|e| {
-            format!("Failed to remove legacy MulderConfig '{}': {e}", paths.original.display())
+            format!(
+                "Failed to remove legacy MulderConfig '{}': {e}",
+                paths.original.display()
+            )
         })?;
     } else {
         if paths.original_backup.exists() {

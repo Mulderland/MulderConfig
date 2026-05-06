@@ -1,6 +1,6 @@
 [package]
 name = "mulder-config"
-version = "26.0.0-dev"
+version = "26.5.0-dev"
 edition = "2024"
 
 [[bin]]

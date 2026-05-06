@@ -67,7 +67,12 @@ fn main() {
         },
     };
 
-    let ctx = AppContext::new(config, save_data, save_path.to_string_lossy().into_owned(), active_title);
+    let ctx = AppContext::new(
+        config,
+        save_data,
+        save_path.to_string_lossy().into_owned(),
+        active_title,
+    );
 
     let mode = detect_mode(&ctx.config.game.original_exe);
 

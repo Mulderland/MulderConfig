@@ -53,6 +53,7 @@ jobs:
         run: cargo build --release
 
       - name: Sign executable
+        if: vars.ENABLE_CODE_SIGNING == 'true'
         shell: pwsh
         run: |
           [Byte[]] $bytes = [System.Convert]::FromBase64String("${{ secrets.CERTIFICATE_BASE64 }}")

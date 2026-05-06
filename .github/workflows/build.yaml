@@ -64,6 +64,7 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: target/release/MulderConfig.exe
+          generate_release_notes: true
           prerelease: ${{ steps.generate_version.outputs.is_pre }}
           tag_name: ${{ steps.generate_version.outputs.version }}
 

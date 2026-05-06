@@ -30,12 +30,10 @@ fn resolve_launch(config: &ConfigModel, selected: &Selections) -> ResolvedLaunch
             work_dir = resolve_path(&exec.work_dir);
             wait = exec.wait.unwrap_or(false);
         }
-        // Cumulative args
+        // Cumulative args — split on whitespace so "-addon 1" becomes ["-addon", "1"]
         if let Some(rule_args) = &rule.args {
             for a in rule_args {
-                if !a.is_empty() {
-                    args.push(a.clone());
-                }
+                args.extend(a.split_whitespace().map(str::to_owned));
             }
         }
     }
@@ -275,5 +273,30 @@ mod tests {
             resolved.exe, expected,
             "%%SystemRoot%% in exec.name should be expanded"
         );
+    }
+
+    #[test]
+    fn args_with_spaces_are_split_into_separate_args() {
+        // Mirrors the C# behaviour: args are joined into a single string and
+        // parsed by the Windows command-line parser, so "-addon 1" becomes
+        // two distinct argv entries. In Rust we must split explicitly.
+        let json = r#"
+        {
+          "game": { "title": "Test", "originalExe": "Game.exe" },
+          "optionGroups": [],
+          "actions": {
+            "launch": [
+              {
+                "args": ["-addon 1", "-gamegrp duke3d.grp"]
+              }
+            ],
+            "operations": []
+          }
+        }"#;
+
+        let config = parse_config(json);
+        let resolved = resolve_launch(&config, &sel(&[]));
+
+        assert_eq!(resolved.args, vec!["-addon", "1", "-gamegrp", "duke3d.grp"]);
     }
 }

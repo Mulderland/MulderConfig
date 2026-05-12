@@ -23,6 +23,10 @@ pub enum Group {
     Checks { name: String, items: Vec<CheckItem> },
 }
 
+fn should_remove_radio_group_selection(should_disable: bool, was_checked: bool) -> bool {
+    should_disable && was_checked
+}
+
 pub fn load_saved_state(selections: &GroupSelections, groups: &[Group]) {
     for group in groups {
         match group {
@@ -138,9 +142,13 @@ pub fn apply_constraints(title: &str, groups: &[Group]) {
                         let should_disable = match_when(when, &selections);
                         item.ctrl.set_enabled(!should_disable);
                         if should_disable {
+                            let was_checked =
+                                item.ctrl.check_state() == nwg::RadioButtonState::Checked;
                             item.ctrl.set_check_state(nwg::RadioButtonState::Unchecked);
-                            // Remove from selections so downstream constraints see the updated state
-                            selections.remove(name);
+                            // Remove from selections only if the disabled item was the selected value.
+                            if should_remove_radio_group_selection(should_disable, was_checked) {
+                                selections.remove(name);
+                            }
                         }
                     }
                 }
@@ -161,5 +169,26 @@ pub fn apply_constraints(title: &str, groups: &[Group]) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_remove_radio_group_selection;
+
+    #[test]
+    fn keeps_selection_when_disabled_radio_was_not_checked() {
+        assert!(!should_remove_radio_group_selection(true, false));
+    }
+
+    #[test]
+    fn removes_selection_when_disabled_radio_was_checked() {
+        assert!(should_remove_radio_group_selection(true, true));
+    }
+
+    #[test]
+    fn keeps_selection_when_radio_remains_enabled() {
+        assert!(!should_remove_radio_group_selection(false, true));
+        assert!(!should_remove_radio_group_selection(false, false));
     }
 }

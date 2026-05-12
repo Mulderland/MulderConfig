@@ -332,4 +332,18 @@ mod tests {
         ]);
         assert!(match_when(&groups, &selected));
     }
+
+    #[test]
+    fn hitman_window_mode_not_disabled_when_ui_scaling_is_x1() {
+        let groups = when(&[&[("!UI Scaling (Direct3D only)", "x1 (default)")]]);
+        let selected = sel(&[("UI Scaling (Direct3D only)", single("x1 (default)"))]);
+        assert!(!match_when(&groups, &selected));
+    }
+
+    #[test]
+    fn hitman_window_mode_disabled_when_ui_scaling_key_is_missing() {
+        let groups = when(&[&[("!UI Scaling (Direct3D only)", "x1 (default)")]]);
+        let selected = sel(&[("Resolution", single("Desktop (automatic)"))]);
+        assert!(match_when(&groups, &selected));
+    }
 }

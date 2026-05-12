@@ -10,6 +10,7 @@ use controls::{
 };
 
 use nwd::NwgUi;
+use nwg::ControlHandle;
 use nwg::NativeUi;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -93,8 +94,17 @@ pub fn run(ctx: AppContext) {
     }
 
     // --- Option groups ---
-    let (groups_vec, frames, _group_titles, y) =
-        build_option_groups(&ctx.config.option_groups, &app.window, y, &fonts);
+    let groups_top = y;
+    let measured_groups_h = measure_option_groups_height(&ctx.config.option_groups);
+    let (groups_vec, frames, _group_titles, y) = build_option_groups(
+        &ctx.config.option_groups,
+        &app.window,
+        MARGIN,
+        y,
+        WINDOW_W - MARGIN * 2,
+        &fonts,
+    );
+    debug_assert_eq!(y - groups_top, measured_groups_h);
     let groups: Rc<RefCell<Vec<Group>>> = Rc::new(RefCell::new(groups_vec));
 
     // --- Bind event handlers ---
@@ -225,37 +235,49 @@ pub fn run(ctx: AppContext) {
     nwg::dispatch_thread_events();
 }
 
-fn build_option_groups(
+fn option_group_item_count(group_def: &crate::config::model::OptionGroup) -> i32 {
+    (match &group_def.kind {
+        OptionGroupType::RadioGroup => group_def.radios.as_ref().map_or(0, |items| items.len()),
+        OptionGroupType::CheckboxGroup => {
+            group_def.checkboxes.as_ref().map_or(0, |items| items.len())
+        }
+    }) as i32
+}
+
+fn option_group_frame_height(group_def: &crate::config::model::OptionGroup) -> i32 {
+    GROUP_TITLE_H + option_group_item_count(group_def) * ITEM_H + GROUP_PADDING
+}
+
+fn measure_option_groups_height(group_defs: &[crate::config::model::OptionGroup]) -> i32 {
+    group_defs
+        .iter()
+        .map(|group_def| option_group_frame_height(group_def) + GROUP_GAP)
+        .sum()
+}
+
+fn build_option_groups<C: Into<ControlHandle> + Clone>(
     group_defs: &[crate::config::model::OptionGroup],
-    window: &nwg::Window,
+    parent: C,
+    x: i32,
     y_start: i32,
+    frame_w: i32,
     fonts: &chrome::AppFonts,
 ) -> (Vec<Group>, Vec<nwg::Frame>, Vec<nwg::Label>, i32) {
     let mut groups: Vec<Group> = Vec::new();
     let mut frames: Vec<nwg::Frame> = Vec::new();
     let mut group_titles: Vec<nwg::Label> = Vec::new();
     let mut y = y_start;
-    let inner_w = WINDOW_W - MARGIN * 2 - 8;
+    let inner_w = frame_w - 8;
 
     for group_def in group_defs {
-        let item_count = match &group_def.kind {
-            OptionGroupType::RadioGroup => {
-                group_def.radios.as_ref().map_or(0, |v: &Vec<_>| v.len())
-            }
-            OptionGroupType::CheckboxGroup => group_def
-                .checkboxes
-                .as_ref()
-                .map_or(0, |v: &Vec<_>| v.len()),
-        } as i32;
-
-        let frame_h = GROUP_TITLE_H + item_count * ITEM_H + GROUP_PADDING;
+        let frame_h = option_group_frame_height(group_def);
 
         let mut frame = nwg::Frame::default();
         nwg::Frame::builder()
-            .size((WINDOW_W - MARGIN * 2, frame_h))
-            .position((MARGIN, y))
+            .size((frame_w, frame_h))
+            .position((x, y))
             .flags(nwg::FrameFlags::VISIBLE | nwg::FrameFlags::BORDER)
-            .parent(window)
+            .parent(parent.clone())
             .build(&mut frame)
             .expect("Failed to build Frame");
 

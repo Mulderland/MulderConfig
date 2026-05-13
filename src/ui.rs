@@ -34,6 +34,7 @@ const ITEM_H: i32 = 22;
 const GROUP_PADDING: i32 = 6; // bottom padding inside frame
 const GROUP_GAP: i32 = 5; // gap between groups
 const BTN_H: i32 = 35;
+const BTN_TOP_GAP: i32 = GROUP_GAP;
 const MIN_VIEWPORT_H: i32 = 120;
 const SCROLLBAR_GAP: i32 = 4;
 const WHEEL_SCROLL_STEP: i32 = ITEM_H * 3;
@@ -107,10 +108,10 @@ pub fn run(ctx: AppContext) {
     let measured_groups_h = measure_option_groups_height(&ctx.config.option_groups);
     let footer_h = chrome::footer_section_height();
     let max_win_h = (screen_h * 9 / 10).max(400);
-    let natural_win_h = groups_top + measured_groups_h + BTN_H + footer_h + MARGIN;
+    let natural_win_h = groups_top + measured_groups_h + BTN_TOP_GAP + BTN_H + footer_h + MARGIN;
     let needs_scroll = natural_win_h > max_win_h;
     let visible_groups_h = if needs_scroll {
-        (max_win_h - groups_top - BTN_H - footer_h - MARGIN).max(MIN_VIEWPORT_H)
+        (max_win_h - groups_top - BTN_TOP_GAP - BTN_H - footer_h - MARGIN).max(MIN_VIEWPORT_H)
     } else {
         measured_groups_h
     };
@@ -315,7 +316,7 @@ pub fn run(ctx: AppContext) {
 
     // --- Save / Apply buttons at the bottom ---
     let btn_w = (WINDOW_W - MARGIN * 3) / 2;
-    let button_y = groups_top + visible_groups_h;
+    let button_y = groups_top + visible_groups_h + BTN_TOP_GAP;
     app.save_button.set_position(MARGIN, button_y);
     app.save_button.set_size(btn_w as u32, BTN_H as u32);
     app.apply_button.set_position(MARGIN * 2 + btn_w, button_y);
@@ -348,10 +349,9 @@ fn option_group_frame_height(group_def: &crate::config::model::OptionGroup) -> i
 }
 
 fn measure_option_groups_height(group_defs: &[crate::config::model::OptionGroup]) -> i32 {
-    group_defs
-        .iter()
-        .map(|group_def| option_group_frame_height(group_def) + GROUP_GAP)
-        .sum()
+    let content_h: i32 = group_defs.iter().map(option_group_frame_height).sum();
+    let gap_h = GROUP_GAP * group_defs.len().saturating_sub(1) as i32;
+    content_h + gap_h
 }
 
 fn scroll_bar_hwnd(scroll_bar: &nwg::ScrollBar) -> Option<*mut c_void> {
@@ -450,7 +450,7 @@ fn build_option_groups<C: Into<ControlHandle> + Clone>(
     let mut y = y_start;
     let inner_w = frame_w - 8;
 
-    for group_def in group_defs {
+    for (index, group_def) in group_defs.iter().enumerate() {
         let frame_h = option_group_frame_height(group_def);
 
         let mut frame = nwg::Frame::default();
@@ -545,7 +545,10 @@ fn build_option_groups<C: Into<ControlHandle> + Clone>(
             }
         }
 
-        y += frame_h + GROUP_GAP;
+        y += frame_h;
+        if index + 1 < group_defs.len() {
+            y += GROUP_GAP;
+        }
         group_titles.push(title);
         frames.push(frame);
     }

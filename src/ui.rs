@@ -23,8 +23,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetScrollInfo, GetSystemMetrics, GetWindowRect, SB_CTL, SCROLLINFO, SIF_PAGE, SIF_POS,
     SIF_RANGE, SM_CXSCREEN, SM_CXVSCROLL, SM_CYSCREEN, SPI_GETWORKAREA, SWP_NOACTIVATE,
-    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowPos,
-    SystemParametersInfoW,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowPos, SystemParametersInfoW,
 };
 
 // Layout constants (pixels)
@@ -229,8 +228,10 @@ pub fn run(ctx: AppContext) {
         let cx = Rc::clone(&ctx_rc);
         let bh = Rc::clone(&btn_handles);
         let at = Rc::clone(&addon_titles);
-        let _window_handler =
-            nwg::bind_event_handler(&window_handle, &window_handle, move |evt, _evt_data, handle| {
+        let _window_handler = nwg::bind_event_handler(
+            &window_handle,
+            &window_handle,
+            move |evt, _evt_data, handle| {
                 if evt == nwg::Event::OnComboxBoxSelection {
                     let idx = unsafe { SendMessageW(combo_hwnd, CB_GETCURSEL, 0, 0) } as usize;
                     if idx < at.len() {
@@ -267,7 +268,8 @@ pub fn run(ctx: AppContext) {
                         }
                     }
                 }
-            });
+            },
+        );
         std::mem::forget(_window_handler);
     }
 
@@ -413,11 +415,7 @@ fn get_scroll_bar_info(scroll_bar: &nwg::ScrollBar) -> Option<SCROLLINFO> {
     info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
 
     let ok = unsafe { GetScrollInfo(hwnd, SB_CTL, &mut info) };
-    if ok == 0 {
-        None
-    } else {
-        Some(info)
-    }
+    if ok == 0 { None } else { Some(info) }
 }
 
 fn configure_scrollbar(scroll_bar: &nwg::ScrollBar, content_height: i32, page_height: i32) {

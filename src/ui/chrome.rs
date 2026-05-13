@@ -157,52 +157,49 @@ pub fn apply_theme(window: &nwg::Window, dark_panels: &[ControlHandle], frames: 
     std::mem::forget(_theme_panels);
 
     // Frame backgrounds + radio/checkbox colors
-    let _theme_frames: Vec<_> =
-        frames
-            .iter()
-            .enumerate()
-            .map(|(i, frame)| {
-                nwg::bind_raw_event_handler(frame, 0x10002 + i, move |hwnd, msg, w, l| {
-                    match msg {
-                        WM_ERASEBKGND => {
-                            let hdc = w as *mut std::ffi::c_void;
-                            let mut rect: RECT = unsafe { std::mem::zeroed() };
-                            unsafe {
-                                GetClientRect(hwnd as usize as *mut std::ffi::c_void, &mut rect);
-                            }
-                            unsafe {
-                                FillRect(hdc, &rect, brush_light as usize as *mut std::ffi::c_void);
-                            }
-                            Some(1)
-                        }
-                        WM_CTLCOLORSTATIC => {
-                            let hdc = w as *mut std::ffi::c_void;
-                            let ctrl_hwnd = l as usize as *mut std::ffi::c_void;
-                            let is_enabled = unsafe { IsWindowEnabled(ctrl_hwnd) } != 0;
-                            unsafe {
-                                SetBkMode(hdc, 1);
-                            }
-                            if is_enabled {
-                                let mut class: [u16; 16] = [0; 16];
-                                let n = unsafe { GetClassNameW(ctrl_hwnd, class.as_mut_ptr(), 16) };
-                                let is_button = n > 0 && class[0] == b'B' as u16;
-                                let color = if is_button {
-                                    COLOR_TEXT_LABELS
-                                } else {
-                                    COLOR_TEXT_TITLES
-                                };
-                                unsafe {
-                                    SetTextColor(hdc, color);
-                                }
-                            }
-                            Some(brush_light)
-                        }
-                        _ => None,
+    let _theme_frames: Vec<_> = frames
+        .iter()
+        .enumerate()
+        .map(|(i, frame)| {
+            nwg::bind_raw_event_handler(frame, 0x10002 + i, move |hwnd, msg, w, l| match msg {
+                WM_ERASEBKGND => {
+                    let hdc = w as *mut std::ffi::c_void;
+                    let mut rect: RECT = unsafe { std::mem::zeroed() };
+                    unsafe {
+                        GetClientRect(hwnd as usize as *mut std::ffi::c_void, &mut rect);
                     }
-                })
-                .ok()
+                    unsafe {
+                        FillRect(hdc, &rect, brush_light as usize as *mut std::ffi::c_void);
+                    }
+                    Some(1)
+                }
+                WM_CTLCOLORSTATIC => {
+                    let hdc = w as *mut std::ffi::c_void;
+                    let ctrl_hwnd = l as usize as *mut std::ffi::c_void;
+                    let is_enabled = unsafe { IsWindowEnabled(ctrl_hwnd) } != 0;
+                    unsafe {
+                        SetBkMode(hdc, 1);
+                    }
+                    if is_enabled {
+                        let mut class: [u16; 16] = [0; 16];
+                        let n = unsafe { GetClassNameW(ctrl_hwnd, class.as_mut_ptr(), 16) };
+                        let is_button = n > 0 && class[0] == b'B' as u16;
+                        let color = if is_button {
+                            COLOR_TEXT_LABELS
+                        } else {
+                            COLOR_TEXT_TITLES
+                        };
+                        unsafe {
+                            SetTextColor(hdc, color);
+                        }
+                    }
+                    Some(brush_light)
+                }
+                _ => None,
             })
-            .collect();
+            .ok()
+        })
+        .collect();
     std::mem::forget(_theme_frames);
 }
 

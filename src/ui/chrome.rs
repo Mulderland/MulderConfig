@@ -1,4 +1,5 @@
 use native_windows_gui as nwg;
+use nwg::ControlHandle;
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::Graphics::Gdi::{
     CreateFontIndirectW, CreateSolidBrush, DeleteObject, FillRect, SetBkMode, SetTextColor,
@@ -94,7 +95,7 @@ pub fn apply_icon(window: &nwg::Window) {
 
 // --- Theming ---
 
-pub fn apply_theme(window: &nwg::Window, frames: &[nwg::Frame]) {
+pub fn apply_theme(window: &nwg::Window, dark_panels: &[ControlHandle], frames: &[ControlHandle]) {
     let brush_dark = unsafe { CreateSolidBrush(COLOR_BG_DARK) } as isize;
     let brush_bg = unsafe { CreateSolidBrush(COLOR_BG) } as isize;
     let brush_light = unsafe { CreateSolidBrush(COLOR_BG_LIGHT) } as isize;
@@ -126,13 +127,42 @@ pub fn apply_theme(window: &nwg::Window, frames: &[nwg::Frame]) {
         .ok();
     let _ = _theme_win; // RawEventHandler has no Drop — handler stays registered at OS level
 
+    let _theme_panels: Vec<_> = dark_panels
+        .iter()
+        .enumerate()
+        .map(|(i, handle)| {
+            nwg::bind_raw_event_handler(handle, 0x10020 + i, move |hwnd, msg, w, _| match msg {
+                WM_ERASEBKGND => {
+                    let hdc = w as *mut std::ffi::c_void;
+                    let mut rect: RECT = unsafe { std::mem::zeroed() };
+                    unsafe {
+                        GetClientRect(hwnd as usize as *mut std::ffi::c_void, &mut rect);
+                        FillRect(hdc, &rect, brush_dark as usize as *mut std::ffi::c_void);
+                    }
+                    Some(1)
+                }
+                WM_CTLCOLORSTATIC => {
+                    let hdc = w as *mut std::ffi::c_void;
+                    unsafe {
+                        SetTextColor(hdc, COLOR_TEXT_TITLES);
+                        SetBkMode(hdc, 1);
+                    }
+                    Some(brush_dark)
+                }
+                _ => None,
+            })
+            .ok()
+        })
+        .collect();
+    std::mem::forget(_theme_panels);
+
     // Frame backgrounds + radio/checkbox colors
     let _theme_frames: Vec<_> =
         frames
             .iter()
             .enumerate()
             .map(|(i, frame)| {
-                nwg::bind_raw_event_handler(&frame.handle, 0x10002 + i, move |hwnd, msg, w, l| {
+                nwg::bind_raw_event_handler(frame, 0x10002 + i, move |hwnd, msg, w, l| {
                     match msg {
                         WM_ERASEBKGND => {
                             let hdc = w as *mut std::ffi::c_void;
@@ -177,6 +207,10 @@ pub fn apply_theme(window: &nwg::Window, frames: &[nwg::Frame]) {
 }
 
 // --- Footer ---
+
+pub fn footer_section_height() -> i32 {
+    6 + 8 + FOOTER_LABEL_H + FOOTER_GAP + FOOTER_LINK_H
+}
 
 /// Builds the separator + footer labels below the buttons.
 /// `y_after_btns` = y + BTN_H (top of the footer zone).

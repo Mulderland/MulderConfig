@@ -15,10 +15,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::{config::model::OptionGroupType, context::AppContext, save::saver::SaveSaver};
+use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::UI::Controls::SetWindowTheme;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SendMessageW,
+    GetSystemMetrics, GetWindowRect, SM_CXSCREEN, SM_CYSCREEN, SPI_GETWORKAREA, SWP_NOACTIVATE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowPos, SystemParametersInfoW,
 };
 
 // Layout constants (pixels)
@@ -215,11 +217,53 @@ pub fn run(ctx: AppContext) {
     let win_h = content_bottom + MARGIN;
     app.window.set_size(WINDOW_W as u32, win_h as u32);
 
-    // Center on screen
-    let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    app.window
-        .set_position((screen_w - WINDOW_W) / 2, ((screen_h - win_h) / 2).max(0));
+    // Center in the work area so the taskbar position is accounted for.
+    let mut work_area: RECT = unsafe { std::mem::zeroed() };
+    let has_work_area =
+        unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, &mut work_area as *mut _ as *mut _, 0) }
+            != 0;
+
+    let (area_left, area_top, area_w, area_h) = if has_work_area {
+        (
+            work_area.left,
+            work_area.top,
+            work_area.right - work_area.left,
+            work_area.bottom - work_area.top,
+        )
+    } else {
+        (0, 0, unsafe { GetSystemMetrics(SM_CXSCREEN) }, unsafe {
+            GetSystemMetrics(SM_CYSCREEN)
+        })
+    };
+
+    if let nwg::ControlHandle::Hwnd(hwnd) = app.window.handle {
+        let mut window_rect: RECT = unsafe { std::mem::zeroed() };
+        let has_window_rect = unsafe { GetWindowRect(hwnd as _, &mut window_rect) } != 0;
+
+        let (window_w, window_h) = if has_window_rect {
+            (
+                window_rect.right - window_rect.left,
+                window_rect.bottom - window_rect.top,
+            )
+        } else {
+            (WINDOW_W, win_h)
+        };
+
+        let centered_x = area_left + ((area_w - window_w) / 2).max(0);
+        let centered_y = area_top + ((area_h - window_h) / 2).max(0);
+
+        unsafe {
+            SetWindowPos(
+                hwnd as _,
+                std::ptr::null_mut(),
+                centered_x,
+                centered_y,
+                0,
+                0,
+                SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_NOZORDER,
+            );
+        }
+    }
     app.window.set_visible(true);
 
     nwg::dispatch_thread_events();

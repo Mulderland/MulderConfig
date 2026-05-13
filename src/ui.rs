@@ -13,13 +13,15 @@ use nwd::NwgUi;
 use nwg::ControlHandle;
 use nwg::NativeUi;
 use std::cell::RefCell;
+use std::ffi::c_void;
 use std::rc::Rc;
 
 use crate::{config::model::OptionGroupType, context::AppContext, save::saver::SaveSaver};
 use windows_sys::Win32::UI::Controls::SetWindowTheme;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SendMessageW,
+    GetSystemMetrics, SM_CXSCREEN, SM_CXVSCROLL, SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOSIZE,
+    SWP_NOZORDER, SendMessageW, SetWindowPos,
 };
 
 // Layout constants (pixels)
@@ -31,6 +33,8 @@ const ITEM_H: i32 = 22;
 const GROUP_PADDING: i32 = 6; // bottom padding inside frame
 const GROUP_GAP: i32 = 5; // gap between groups
 const BTN_H: i32 = 35;
+const MIN_VIEWPORT_H: i32 = 120;
+const SCROLLBAR_GAP: i32 = 4;
 
 const WM_SETFONT: u32 = 0x0030;
 
@@ -65,6 +69,9 @@ pub fn run(ctx: AppContext) {
     app.window.set_text(&ctx.config.game.title);
     chrome::apply_icon(&app.window);
 
+    let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+
     // --- Addon combo ---
     let has_addons = ctx.config.addons.as_ref().is_some_and(|a| !a.is_empty());
     let mut y: i32 = MARGIN;
@@ -96,21 +103,75 @@ pub fn run(ctx: AppContext) {
     // --- Option groups ---
     let groups_top = y;
     let measured_groups_h = measure_option_groups_height(&ctx.config.option_groups);
+    let footer_h = chrome::footer_section_height();
+    let max_win_h = (screen_h * 9 / 10).max(400);
+    let natural_win_h = groups_top + measured_groups_h + BTN_H + footer_h + MARGIN;
+    let needs_scroll = natural_win_h > max_win_h;
+    let visible_groups_h = if needs_scroll {
+        (max_win_h - groups_top - BTN_H - footer_h - MARGIN).max(MIN_VIEWPORT_H)
+    } else {
+        measured_groups_h
+    };
+    let scrollbar_w = unsafe { GetSystemMetrics(SM_CXVSCROLL) }.max(12);
+    let viewport_w = WINDOW_W
+        - MARGIN * 2
+        - if needs_scroll {
+            scrollbar_w + SCROLLBAR_GAP
+        } else {
+            0
+        };
+
+    let mut scroll_viewport = nwg::Frame::default();
+    nwg::Frame::builder()
+        .size((viewport_w, visible_groups_h.max(1)))
+        .position((MARGIN, groups_top))
+        .flags(nwg::FrameFlags::VISIBLE)
+        .parent(&app.window)
+        .build(&mut scroll_viewport)
+        .expect("Failed to build scroll viewport");
+
+    let mut scroll_content = nwg::Frame::default();
+    nwg::Frame::builder()
+        .size((viewport_w, measured_groups_h.max(visible_groups_h).max(1)))
+        .position((0, 0))
+        .flags(nwg::FrameFlags::VISIBLE)
+        .parent(&scroll_viewport)
+        .build(&mut scroll_content)
+        .expect("Failed to build scroll content");
+
     let (groups_vec, frames, _group_titles, y) = build_option_groups(
         &ctx.config.option_groups,
-        &app.window,
-        MARGIN,
-        y,
-        WINDOW_W - MARGIN * 2,
+        &scroll_content,
+        0,
+        0,
+        viewport_w,
         &fonts,
     );
-    debug_assert_eq!(y - groups_top, measured_groups_h);
+    debug_assert_eq!(y, measured_groups_h);
     let groups: Rc<RefCell<Vec<Group>>> = Rc::new(RefCell::new(groups_vec));
+
+    let scroll_bar = if needs_scroll {
+        let max_scroll = (measured_groups_h - visible_groups_h).max(0) as usize;
+        let mut control = nwg::ScrollBar::default();
+        nwg::ScrollBar::builder()
+            .size((scrollbar_w, visible_groups_h.max(1)))
+            .position((MARGIN + viewport_w + SCROLLBAR_GAP, groups_top))
+            .flags(nwg::ScrollBarFlags::VISIBLE | nwg::ScrollBarFlags::VERTICAL)
+            .range(Some(0..(max_scroll + 1)))
+            .pos(Some(0))
+            .parent(&app.window)
+            .build(&mut control)
+            .expect("Failed to build vertical scrollbar");
+        Some(Rc::new(control))
+    } else {
+        None
+    };
 
     // --- Bind event handlers ---
     // WM_COMMAND (BN_CLICKED) goes from each radio/checkbox to its direct parent (the Frame).
     // So we subclass each Frame, not the individual controls.
     let frame_handles: Vec<nwg::ControlHandle> = frames.iter().map(|f| f.handle).collect();
+    let frame_parent_handle = scroll_content.handle;
     let window_handle = app.window.handle;
 
     // Wrap AppContext in Rc<RefCell> for shared mutation across closures
@@ -133,7 +194,7 @@ pub fn run(ctx: AppContext) {
             let gc = Rc::clone(&groups);
             let cx = Rc::clone(&ctx_rc);
             let bh = Rc::clone(&btn_handles);
-            nwg::bind_event_handler(handle, &window_handle, move |evt, _, _| {
+            nwg::bind_event_handler(handle, &frame_parent_handle, move |evt, _, _| {
                 if evt == nwg::Event::OnButtonClick {
                     apply_constraints(&cx.borrow().active_title, &gc.borrow());
                     let ok = i32::from(is_config_complete(&gc.borrow()));
@@ -203,7 +264,34 @@ pub fn run(ctx: AppContext) {
         std::mem::forget(_window_handler);
     }
 
-    chrome::apply_theme(&app.window, &frames);
+    let _scroll_handler = scroll_bar.as_ref().map(|scroll_bar| {
+        let scroll_bar = Rc::clone(scroll_bar);
+        let scroll_handle = scroll_bar.handle;
+        let content_hwnd = match scroll_content.handle {
+            nwg::ControlHandle::Hwnd(h) => h as *mut c_void,
+            _ => std::ptr::null_mut(),
+        };
+
+        nwg::bind_event_handler(&scroll_handle, &window_handle, move |evt, _, handle| {
+            if evt == nwg::Event::OnVerticalScroll && handle == scroll_handle {
+                let offset = scroll_bar.pos() as i32;
+                unsafe {
+                    SetWindowPos(
+                        content_hwnd,
+                        std::ptr::null_mut(),
+                        0,
+                        -offset,
+                        0,
+                        0,
+                        SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+                    );
+                }
+            }
+        })
+    });
+
+    let dark_panel_handles = [scroll_viewport.handle, scroll_content.handle];
+    chrome::apply_theme(&app.window, &dark_panel_handles, &frame_handles);
 
     // Apply constraints and set initial button state
     load_saved_state(&ctx_rc.borrow().selections, &groups.borrow());
@@ -216,18 +304,18 @@ pub fn run(ctx: AppContext) {
 
     // --- Save / Apply buttons at the bottom ---
     let btn_w = (WINDOW_W - MARGIN * 3) / 2;
-    app.save_button.set_position(MARGIN, y);
+    let button_y = groups_top + visible_groups_h;
+    app.save_button.set_position(MARGIN, button_y);
     app.save_button.set_size(btn_w as u32, BTN_H as u32);
-    app.apply_button.set_position(MARGIN * 2 + btn_w, y);
+    app.apply_button.set_position(MARGIN * 2 + btn_w, button_y);
     app.apply_button.set_size(btn_w as u32, BTN_H as u32);
 
-    let content_bottom = chrome::build_footer(&app.window, y + BTN_H, WINDOW_W, MARGIN, &fonts);
+    let content_bottom =
+        chrome::build_footer(&app.window, button_y + BTN_H, WINDOW_W, MARGIN, &fonts);
     let win_h = content_bottom + MARGIN;
     app.window.set_size(WINDOW_W as u32, win_h as u32);
 
     // Center on screen
-    let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
     app.window
         .set_position((screen_w - WINDOW_W) / 2, ((screen_h - win_h) / 2).max(0));
     app.window.set_visible(true);

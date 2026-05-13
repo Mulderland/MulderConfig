@@ -37,6 +37,7 @@ const GROUP_GAP: i32 = 5; // gap between groups
 const BTN_H: i32 = 35;
 const MIN_VIEWPORT_H: i32 = 120;
 const SCROLLBAR_GAP: i32 = 4;
+const WHEEL_SCROLL_STEP: i32 = ITEM_H * 3;
 
 const WM_SETFONT: u32 = 0x0030;
 
@@ -174,6 +175,10 @@ pub fn run(ctx: AppContext) {
     let frame_handles: Vec<nwg::ControlHandle> = frames.iter().map(|f| f.handle).collect();
     let frame_parent_handle = scroll_content.handle;
     let window_handle = app.window.handle;
+    let content_hwnd = match scroll_content.handle {
+        nwg::ControlHandle::Hwnd(h) => h as *mut c_void,
+        _ => std::ptr::null_mut(),
+    };
 
     // Wrap AppContext in Rc<RefCell> for shared mutation across closures
     let ctx_rc: Rc<RefCell<AppContext>> = Rc::new(RefCell::new(ctx));
@@ -224,7 +229,7 @@ pub fn run(ctx: AppContext) {
         let bh = Rc::clone(&btn_handles);
         let at = Rc::clone(&addon_titles);
         let _window_handler =
-            nwg::bind_event_handler(&window_handle, &window_handle, move |evt, _, handle| {
+            nwg::bind_event_handler(&window_handle, &window_handle, move |evt, _evt_data, handle| {
                 if evt == nwg::Event::OnComboxBoxSelection {
                     let idx = unsafe { SendMessageW(combo_hwnd, CB_GETCURSEL, 0, 0) } as usize;
                     if idx < at.len() {
@@ -265,28 +270,34 @@ pub fn run(ctx: AppContext) {
         std::mem::forget(_window_handler);
     }
 
+    let _wheel_handler = scroll_bar.as_ref().map(|scroll_bar| {
+        let scroll_bar = Rc::clone(scroll_bar);
+        let viewport_handle = scroll_viewport.handle;
+
+        nwg::full_bind_event_handler(&viewport_handle, move |evt, evt_data, _| {
+            if evt == nwg::Event::OnMouseWheel {
+                let delta = match evt_data {
+                    nwg::EventData::OnMouseWheel(delta) => delta,
+                    _ => 0,
+                };
+                let notches = if delta == 0 {
+                    0
+                } else {
+                    (delta.abs() / 120).max(1) * delta.signum()
+                };
+                let next_offset = scroll_bar.pos() as i32 - notches * WHEEL_SCROLL_STEP;
+                set_scroll_offset(&scroll_bar, content_hwnd, next_offset);
+            }
+        })
+    });
+
     let _scroll_handler = scroll_bar.as_ref().map(|scroll_bar| {
         let scroll_bar = Rc::clone(scroll_bar);
         let scroll_handle = scroll_bar.handle;
-        let content_hwnd = match scroll_content.handle {
-            nwg::ControlHandle::Hwnd(h) => h as *mut c_void,
-            _ => std::ptr::null_mut(),
-        };
 
         nwg::bind_event_handler(&scroll_handle, &window_handle, move |evt, _, handle| {
             if evt == nwg::Event::OnVerticalScroll && handle == scroll_handle {
-                let offset = scroll_bar.pos() as i32;
-                unsafe {
-                    SetWindowPos(
-                        content_hwnd,
-                        std::ptr::null_mut(),
-                        0,
-                        -offset,
-                        0,
-                        0,
-                        SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
-                    );
-                }
+                set_scroll_offset(&scroll_bar, content_hwnd, scroll_bar.pos() as i32);
             }
         })
     });
@@ -386,6 +397,27 @@ fn measure_option_groups_height(group_defs: &[crate::config::model::OptionGroup]
         .iter()
         .map(|group_def| option_group_frame_height(group_def) + GROUP_GAP)
         .sum()
+}
+
+fn scroll_bar_max_offset(scroll_bar: &nwg::ScrollBar) -> i32 {
+    scroll_bar.range().end.saturating_sub(1) as i32
+}
+
+fn set_scroll_offset(scroll_bar: &nwg::ScrollBar, content_hwnd: *mut c_void, offset: i32) {
+    let clamped = offset.clamp(0, scroll_bar_max_offset(scroll_bar));
+    scroll_bar.set_pos(clamped as usize);
+
+    unsafe {
+        SetWindowPos(
+            content_hwnd,
+            std::ptr::null_mut(),
+            0,
+            -clamped,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOZORDER,
+        );
+    }
 }
 
 fn build_option_groups<C: Into<ControlHandle> + Clone>(

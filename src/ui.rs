@@ -18,12 +18,13 @@ use std::rc::Rc;
 
 use crate::{config::model::OptionGroupType, context::AppContext, save::saver::SaveSaver};
 use windows_sys::Win32::Foundation::RECT;
-use windows_sys::Win32::UI::Controls::SetWindowTheme;
+use windows_sys::Win32::UI::Controls::{SetScrollInfo, SetWindowTheme};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, GetWindowRect, SM_CXSCREEN, SM_CXVSCROLL, SM_CYSCREEN,
-    SPI_GETWORKAREA, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-    SendMessageW, SetWindowPos, SystemParametersInfoW,
+    GetScrollInfo, GetSystemMetrics, GetWindowRect, SB_CTL, SCROLLINFO, SIF_PAGE, SIF_POS,
+    SIF_RANGE, SM_CXSCREEN, SM_CXVSCROLL, SM_CYSCREEN, SPI_GETWORKAREA, SWP_NOACTIVATE,
+    SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SendMessageW, SetWindowPos,
+    SystemParametersInfoW,
 };
 
 // Layout constants (pixels)
@@ -153,17 +154,16 @@ pub fn run(ctx: AppContext) {
     let groups: Rc<RefCell<Vec<Group>>> = Rc::new(RefCell::new(groups_vec));
 
     let scroll_bar = if needs_scroll {
-        let max_scroll = (measured_groups_h - visible_groups_h).max(0) as usize;
         let mut control = nwg::ScrollBar::default();
         nwg::ScrollBar::builder()
             .size((scrollbar_w, visible_groups_h.max(1)))
             .position((MARGIN + viewport_w + SCROLLBAR_GAP, groups_top))
             .flags(nwg::ScrollBarFlags::VISIBLE | nwg::ScrollBarFlags::VERTICAL)
-            .range(Some(0..(max_scroll + 1)))
             .pos(Some(0))
             .parent(&app.window)
             .build(&mut control)
             .expect("Failed to build vertical scrollbar");
+        configure_scrollbar(&control, measured_groups_h, visible_groups_h);
         Some(Rc::new(control))
     } else {
         None
@@ -399,13 +399,74 @@ fn measure_option_groups_height(group_defs: &[crate::config::model::OptionGroup]
         .sum()
 }
 
+fn scroll_bar_hwnd(scroll_bar: &nwg::ScrollBar) -> Option<*mut c_void> {
+    match scroll_bar.handle {
+        nwg::ControlHandle::Hwnd(h) => Some(h as *mut c_void),
+        _ => None,
+    }
+}
+
+fn get_scroll_bar_info(scroll_bar: &nwg::ScrollBar) -> Option<SCROLLINFO> {
+    let hwnd = scroll_bar_hwnd(scroll_bar)?;
+    let mut info: SCROLLINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SCROLLINFO>() as u32;
+    info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+
+    let ok = unsafe { GetScrollInfo(hwnd, SB_CTL, &mut info) };
+    if ok == 0 {
+        None
+    } else {
+        Some(info)
+    }
+}
+
+fn configure_scrollbar(scroll_bar: &nwg::ScrollBar, content_height: i32, page_height: i32) {
+    let Some(hwnd) = scroll_bar_hwnd(scroll_bar) else {
+        return;
+    };
+
+    let mut info: SCROLLINFO = unsafe { std::mem::zeroed() };
+    info.cbSize = std::mem::size_of::<SCROLLINFO>() as u32;
+    info.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+    info.nMin = 0;
+    info.nMax = content_height.saturating_sub(1).max(0);
+    info.nPage = page_height.max(1) as u32;
+    info.nPos = 0;
+
+    unsafe {
+        SetScrollInfo(hwnd, SB_CTL, &info, 1);
+    }
+}
+
+fn set_scroll_bar_pos(scroll_bar: &nwg::ScrollBar, position: i32) {
+    let Some(hwnd) = scroll_bar_hwnd(scroll_bar) else {
+        return;
+    };
+    let Some(mut info) = get_scroll_bar_info(scroll_bar) else {
+        scroll_bar.set_pos(position.max(0) as usize);
+        return;
+    };
+
+    info.fMask = SIF_POS;
+    info.nPos = position;
+
+    unsafe {
+        SetScrollInfo(hwnd, SB_CTL, &info, 1);
+    }
+}
+
 fn scroll_bar_max_offset(scroll_bar: &nwg::ScrollBar) -> i32 {
-    scroll_bar.range().end.saturating_sub(1) as i32
+    get_scroll_bar_info(scroll_bar)
+        .map(|info| {
+            let page = (info.nPage as i32).max(1);
+            info.nMax.saturating_sub(page - 1).max(info.nMin)
+        })
+        .unwrap_or(0)
 }
 
 fn set_scroll_offset(scroll_bar: &nwg::ScrollBar, content_hwnd: *mut c_void, offset: i32) {
     let clamped = offset.clamp(0, scroll_bar_max_offset(scroll_bar));
-    scroll_bar.set_pos(clamped as usize);
+    set_scroll_bar_pos(scroll_bar, clamped);
 
     unsafe {
         SetWindowPos(

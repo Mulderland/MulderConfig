@@ -1,3 +1,4 @@
+use crate::apply::file_ops::{parse_hex_bytes, parse_offset};
 use crate::config::model::{ConfigModel, OptionGroupType};
 use std::collections::HashSet;
 
@@ -185,6 +186,38 @@ impl ConfigValidator {
                         return Err("Operation 'replaceText' requires replacement".into());
                     }
                 }
+                "patchbytes" => {
+                    let has_files = !op.files.as_ref().map(|f| f.is_empty()).unwrap_or(true);
+                    let has_opt = !op
+                        .optional_files
+                        .as_ref()
+                        .map(|f| f.is_empty())
+                        .unwrap_or(true);
+                    if !has_files && !has_opt {
+                        return Err("Operation 'patchBytes' requires files".into());
+                    }
+                    match op.patches.as_deref() {
+                        None | Some([]) => {
+                            return Err("Operation 'patchBytes' requires patches".into());
+                        }
+                        Some(patches) => {
+                            for patch in patches {
+                                if parse_offset(&patch.offset).is_none() {
+                                    return Err(format!(
+                                        "Operation 'patchBytes': invalid offset '{}'",
+                                        patch.offset
+                                    ));
+                                }
+                                if parse_hex_bytes(&patch.bytes).is_none() {
+                                    return Err(format!(
+                                        "Operation 'patchBytes': invalid bytes '{}'",
+                                        patch.bytes
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -237,6 +270,7 @@ mod tests {
                     pattern: None,
                     search: None,
                     replacement: None,
+                    patches: None,
                 }],
             },
         }
@@ -285,6 +319,7 @@ mod tests {
             pattern: None,
             search: None,
             replacement: None,
+            patches: None,
         }];
         assert!(ConfigValidator::validate(&cfg).is_err());
     }
@@ -302,6 +337,7 @@ mod tests {
             pattern: None,
             search: None,
             replacement: None,
+            patches: None,
         }];
         assert!(ConfigValidator::validate(&cfg).is_err());
     }
@@ -421,6 +457,7 @@ mod tests {
             pattern: None,
             search: None,
             replacement: None,
+            patches: None,
         }];
         assert!(ConfigValidator::validate(&cfg).is_ok());
     }
@@ -439,6 +476,7 @@ mod tests {
             pattern: None,
             search: Some("OldText".into()),
             replacement: Some("".into()),
+            patches: None,
         }];
         assert!(ConfigValidator::validate(&cfg).is_ok());
     }
@@ -456,6 +494,7 @@ mod tests {
             pattern: Some(r#"Width="[^"]*""#.into()),
             search: Some("Width=\"800\"".into()),
             replacement: Some("Width=\"1280\"".into()),
+            patches: None,
         }];
         assert!(ConfigValidator::validate(&cfg).is_err());
     }
@@ -473,6 +512,7 @@ mod tests {
             pattern: None,
             search: None,
             replacement: Some("Width=\"1280\"".into()),
+            patches: None,
         }];
         assert!(ConfigValidator::validate(&cfg).is_err());
     }
@@ -490,6 +530,7 @@ mod tests {
             pattern: Some(r#"Width="[^"]*""#.into()),
             search: None,
             replacement: Some("Width=\"1280\"".into()),
+            patches: None,
         }];
         assert!(ConfigValidator::validate(&cfg).is_ok());
     }
@@ -507,6 +548,67 @@ mod tests {
             pattern: Some(r#"Width="[^"]*""#.into()),
             search: None,
             replacement: Some("Width=\"1280\"".into()),
+            patches: None,
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn valid_patch_bytes_with_hex_offset() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "patchBytes".into(),
+            source: None,
+            target: None,
+            files: Some(vec!["Penumbra.exe".into()]),
+            optional_files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+            patches: Some(vec![crate::config::model::BytePatch {
+                offset: "0x82540".into(),
+                bytes: "B4 42".into(),
+            }]),
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_ok());
+    }
+
+    #[test]
+    fn invalid_patch_bytes_bad_offset() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "patchBytes".into(),
+            source: None,
+            target: None,
+            files: Some(vec!["Penumbra.exe".into()]),
+            optional_files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+            patches: Some(vec![crate::config::model::BytePatch {
+                offset: "nope".into(),
+                bytes: "B4 42".into(),
+            }]),
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn invalid_patch_bytes_no_patches() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "patchBytes".into(),
+            source: None,
+            target: None,
+            files: Some(vec!["Penumbra.exe".into()]),
+            optional_files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+            patches: None,
         }];
         assert!(ConfigValidator::validate(&cfg).is_err());
     }

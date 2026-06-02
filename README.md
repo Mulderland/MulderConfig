@@ -127,9 +127,41 @@ Operations run in JSON order (optional `when`). Supported operations:
 - `removeReadOnly` (requires `files`)
 - `replaceLine` (requires `files`, `pattern`, `replacement`)
 - `removeLine` (requires `files`, `pattern`)
-- `replaceText` (requires `files`, `search`, `replacement`)
+- `replaceText` — literal match (requires `files` or `optionalFiles`, `search`, `replacement`)
+- `replaceText` — regex match (requires `files` or `optionalFiles`, `pattern`, `replacement`)
+- `patchBytes` (requires `files` or `optionalFiles`, `patches`)
 
-Paths are relative to the game directory (app startup directory). Windows environment variables like `%USERPROFILE%` are expanded.
+`files` and `optionalFiles` can be combined. Files listed in `optionalFiles` are silently skipped if they don't exist (useful for user config files that are only created after the game has been launched at least once).
+
+For `replaceText`, use either `search` (literal string) or `pattern` (case-insensitive regex) — not both.
+
+### replaceText examples
+
+```json
+{ "operation": "replaceText", "files": ["settings.ini"], "search": "key.\r\nEnabled = false", "replacement": "key.\r\nEnabled = true" }
+```
+
+```json
+{ "operation": "replaceText", "files": ["settings.cfg"], "pattern": "Width=\"[^\"]*\"", "replacement": "Width=\"1920\"" }
+```
+
+### patchBytes
+
+Writes raw bytes at specific offsets in a binary file. Offsets can be decimal or `0x`-prefixed hex. Bytes are space-separated hex pairs.
+
+```json
+{
+  "when": [ { "FOV": "90" } ],
+  "operation": "patchBytes",
+  "files": ["redist\\game.exe"],
+  "patches": [
+    { "offset": "0x82540", "bytes": "94 42" },
+    { "offset": "0x8BA74", "bytes": "94 42" }
+  ]
+}
+```
+
+Note: always `copy` from a clean source before patching so multiple `patchBytes` operations accumulate correctly on the same file.
 
 ## actions.launch
 

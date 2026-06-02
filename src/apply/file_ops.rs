@@ -21,6 +21,7 @@ pub fn execute_operations(operations: &[OperationAction], selected: &Selections)
             "replaceline" => exec_replace_line(action),
             "removeline" => exec_remove_line(action),
             "replacetext" => exec_replace_text(action),
+            "patchbytes" => exec_patch_bytes(action),
             other => Err(format!("Unknown operation: {other}")),
         };
         if let Err(e) = result {
@@ -285,6 +286,73 @@ fn exec_replace_text(action: &OperationAction) -> Result<(), String> {
     Ok(())
 }
 
+fn exec_patch_bytes(action: &OperationAction) -> Result<(), String> {
+    let patches = action
+        .patches
+        .as_ref()
+        .filter(|p| !p.is_empty())
+        .ok_or("Missing 'patches' for patchBytes.")?;
+
+    // Parse all patches upfront so we fail early on bad input.
+    let parsed: Vec<(u64, Vec<u8>)> = patches
+        .iter()
+        .map(|p| {
+            let offset = parse_offset(&p.offset).ok_or_else(|| {
+                format!("Invalid offset '{}': expected decimal or 0x hex", p.offset)
+            })?;
+            let bytes = parse_hex_bytes(&p.bytes).ok_or_else(|| {
+                format!(
+                    "Invalid bytes '{}': expected space-separated hex like \"B4 42\"",
+                    p.bytes
+                )
+            })?;
+            Ok((offset, bytes))
+        })
+        .collect::<Result<_, String>>()?;
+
+    for path in collect_action_files(action) {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let file_len = file
+            .metadata()
+            .map_err(|e| format!("{}: {e}", path.display()))?
+            .len();
+        for (offset, bytes) in &parsed {
+            let end = offset + bytes.len() as u64;
+            if end > file_len {
+                return Err(format!(
+                    "{}: offset 0x{offset:X} + {} bytes exceeds file size ({file_len})",
+                    path.display(),
+                    bytes.len()
+                ));
+            }
+            use std::io::{Seek, SeekFrom, Write};
+            file.seek(SeekFrom::Start(*offset))
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            file.write_all(bytes)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+pub fn parse_offset(s: &str) -> Option<u64> {
+    let s = s.trim();
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        s.parse().ok()
+    }
+}
+
+pub fn parse_hex_bytes(s: &str) -> Option<Vec<u8>> {
+    s.split_whitespace()
+        .map(|tok| u8::from_str_radix(tok, 16).ok())
+        .collect()
+}
+
 // ── File helpers ──────────────────────────────────────────────────────────────
 
 fn filter_lines_in_file(path: &Path, re: &Regex, replacement_lines: &[&str]) -> Result<(), String> {
@@ -370,6 +438,7 @@ mod tests {
             pattern: Some(pattern.into()),
             search: None,
             replacement: Some(replacement.into()),
+            patches: None,
         }
     }
 
@@ -384,6 +453,7 @@ mod tests {
             pattern: None,
             search: None,
             replacement: None,
+            patches: None,
         }
     }
 
@@ -398,6 +468,7 @@ mod tests {
             pattern: None,
             search: None,
             replacement: None,
+            patches: None,
         }
     }
 
@@ -661,6 +732,7 @@ mod tests {
             pattern: None,
             search: Some(search.into()),
             replacement: Some(replacement.into()),
+            patches: None,
         }
     }
 
@@ -675,6 +747,7 @@ mod tests {
             pattern: Some(pattern.into()),
             search: None,
             replacement: Some(replacement.into()),
+            patches: None,
         }
     }
 
@@ -729,11 +802,116 @@ mod tests {
             pattern: Some(r#"Width="[^"]*""#.into()),
             search: None,
             replacement: Some("Width=\"1280\"".into()),
+            patches: None,
         };
         let errors = execute_operations(&[action], &Selections::new());
         assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
         // The existing file must still be updated.
         let result = std::fs::read_to_string(&path).unwrap();
         assert_eq!(result, "<Screen Width=\"1280\" />\n");
+    }
+
+    // ── exec_patch_bytes ──────────────────────────────────────────────────────
+
+    fn op_patch_bytes(files: &[&str], patches: Vec<(u64, &str)>) -> OperationAction {
+        OperationAction {
+            when: None,
+            operation: "patchBytes".into(),
+            source: None,
+            target: None,
+            files: Some(files.iter().map(|s| (*s).into()).collect()),
+            optional_files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+            patches: Some(
+                patches
+                    .into_iter()
+                    .map(|(offset, bytes)| crate::config::model::BytePatch {
+                        offset: format!("0x{offset:X}"),
+                        bytes: bytes.into(),
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    #[test]
+    fn patch_bytes_writes_at_correct_offset() {
+        let path = write_temp("mulder_pb_basic.bin", &[0x00u8; 16]);
+        let errors = execute_operations(
+            &[op_patch_bytes(
+                &[path.to_str().unwrap()],
+                vec![(4, "B4 42")],
+            )],
+            &Selections::new(),
+        );
+        assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        let result = std::fs::read(&path).unwrap();
+        assert_eq!(result[4], 0xB4);
+        assert_eq!(result[5], 0x42);
+        // Surrounding bytes must be untouched.
+        assert_eq!(&result[..4], &[0x00, 0x00, 0x00, 0x00]);
+        assert_eq!(&result[6..], &[0x00u8; 10]);
+    }
+
+    #[test]
+    fn patch_bytes_multiple_patches_applied() {
+        let path = write_temp("mulder_pb_multi.bin", &[0xFFu8; 32]);
+        let errors = execute_operations(
+            &[op_patch_bytes(
+                &[path.to_str().unwrap()],
+                vec![(0, "AA BB"), (10, "CC DD EE")],
+            )],
+            &Selections::new(),
+        );
+        assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        let result = std::fs::read(&path).unwrap();
+        assert_eq!(&result[0..2], &[0xAA, 0xBB]);
+        assert_eq!(&result[10..13], &[0xCC, 0xDD, 0xEE]);
+    }
+
+    #[test]
+    fn patch_bytes_out_of_bounds_returns_error() {
+        let path = write_temp("mulder_pb_oob.bin", &[0x00u8; 4]);
+        let errors = execute_operations(
+            &[op_patch_bytes(
+                &[path.to_str().unwrap()],
+                vec![(3, "AA BB")],
+            )],
+            &Selections::new(),
+        );
+        assert!(
+            !errors.is_empty(),
+            "Expected an error for out-of-bounds patch"
+        );
+    }
+
+    // ── parse_offset / parse_hex_bytes ────────────────────────────────────────
+
+    #[test]
+    fn parse_offset_decimal() {
+        assert_eq!(parse_offset("82540"), Some(82540));
+    }
+
+    #[test]
+    fn parse_offset_hex_prefix() {
+        assert_eq!(parse_offset("0x82540"), Some(0x82540));
+        assert_eq!(parse_offset("0X82540"), Some(0x82540));
+    }
+
+    #[test]
+    fn parse_offset_invalid() {
+        assert_eq!(parse_offset("nope"), None);
+    }
+
+    #[test]
+    fn parse_hex_bytes_valid() {
+        assert_eq!(parse_hex_bytes("B4 42"), Some(vec![0xB4, 0x42]));
+    }
+
+    #[test]
+    fn parse_hex_bytes_invalid() {
+        assert_eq!(parse_hex_bytes("ZZ"), None);
     }
 }

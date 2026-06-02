@@ -96,4 +96,12 @@ pub struct OperationAction {
     pub pattern: Option<String>,
     pub search: Option<String>,
     pub replacement: Option<String>,
+    pub patches: Option<Vec<BytePatch>>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BytePatch {
+    pub offset: String,
+    pub bytes: String,
 }

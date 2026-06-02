@@ -150,13 +150,24 @@ impl ConfigValidator {
                     if op.files.as_ref().map(|f| f.is_empty()).unwrap_or(true) {
                         return Err("Operation 'replaceText' requires files".into());
                     }
-                    if op
+                    let has_search = op
                         .search
                         .as_ref()
-                        .map(|s| s.trim().is_empty())
-                        .unwrap_or(true)
-                    {
-                        return Err("Operation 'replaceText' requires search".into());
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false);
+                    let has_pattern = op
+                        .pattern
+                        .as_ref()
+                        .map(|s| !s.trim().is_empty())
+                        .unwrap_or(false);
+                    if !has_search && !has_pattern {
+                        return Err("Operation 'replaceText' requires 'search' or 'pattern'".into());
+                    }
+                    if has_search && has_pattern {
+                        return Err(
+                            "Operation 'replaceText' cannot have both 'search' and 'pattern'"
+                                .into(),
+                        );
                     }
                     if op.replacement.is_none() {
                         return Err("Operation 'replaceText' requires replacement".into());
@@ -413,5 +424,37 @@ mod tests {
             replacement: Some("".into()),
         }];
         assert!(ConfigValidator::validate(&cfg).is_ok());
+    }
+
+    #[test]
+    fn invalid_when_replace_text_has_both_search_and_pattern() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "replaceText".into(),
+            source: None,
+            target: None,
+            files: Some(vec!["Fallout.ini".into()]),
+            pattern: Some(r#"Width="[^"]*""#.into()),
+            search: Some("Width=\"800\"".into()),
+            replacement: Some("Width=\"1280\"".into()),
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn invalid_when_replace_text_has_neither_search_nor_pattern() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "replaceText".into(),
+            source: None,
+            target: None,
+            files: Some(vec!["Fallout.ini".into()]),
+            pattern: None,
+            search: None,
+            replacement: Some("Width=\"1280\"".into()),
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_err());
     }
 }

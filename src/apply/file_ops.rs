@@ -234,18 +234,33 @@ fn exec_remove_line(action: &OperationAction) -> Result<(), String> {
 }
 
 fn exec_replace_text(action: &OperationAction) -> Result<(), String> {
-    let search = action
-        .search
-        .as_deref()
-        .ok_or("Missing 'search' for replaceText.")?;
     let replacement = action
         .replacement
         .as_deref()
         .ok_or("Missing 'replacement' for replaceText.")?;
+
+    enum Mode<'a> {
+        Literal(&'a str),
+        Regex(Regex),
+    }
+
+    let mode = if let Some(pattern) = action.pattern.as_deref().filter(|s| !s.is_empty()) {
+        let re = Regex::new(&format!("(?i){pattern}"))
+            .map_err(|e| format!("Invalid regex pattern '{pattern}': {e}"))?;
+        Mode::Regex(re)
+    } else if let Some(search) = action.search.as_deref().filter(|s| !s.is_empty()) {
+        Mode::Literal(search)
+    } else {
+        return Err("Missing 'search' or 'pattern' for replaceText.".into());
+    };
+
     for path in resolve_files(&action.files) {
         let content =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let new_content = content.replace(search, replacement);
+        let new_content = match &mode {
+            Mode::Literal(search) => content.replace(search, replacement),
+            Mode::Regex(re) => re.replace_all(&content, replacement).into_owned(),
+        };
         if new_content != content {
             std::fs::write(&path, new_content).map_err(|e| format!("{}: {e}", path.display()))?;
         }
@@ -611,5 +626,70 @@ mod tests {
         assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
         let result = std::fs::read_to_string(&path).unwrap();
         assert_eq!(result, "before\nnew1\nnew2\nafter\n");
+    }
+
+    // ── exec_replace_text ─────────────────────────────────────────────────────
+
+    fn op_replace_text_literal(files: &[&str], search: &str, replacement: &str) -> OperationAction {
+        OperationAction {
+            when: None,
+            operation: "replaceText".into(),
+            source: None,
+            target: None,
+            files: Some(files.iter().map(|s| (*s).into()).collect()),
+            pattern: None,
+            search: Some(search.into()),
+            replacement: Some(replacement.into()),
+        }
+    }
+
+    fn op_replace_text_regex(files: &[&str], pattern: &str, replacement: &str) -> OperationAction {
+        OperationAction {
+            when: None,
+            operation: "replaceText".into(),
+            source: None,
+            target: None,
+            files: Some(files.iter().map(|s| (*s).into()).collect()),
+            pattern: Some(pattern.into()),
+            search: None,
+            replacement: Some(replacement.into()),
+        }
+    }
+
+    #[test]
+    fn replace_text_literal_replaces_exact_string() {
+        // `search` must match literally — dots are not wildcards.
+        let path = write_temp(
+            "mulder_rt_literal.txt",
+            b"key.\r\nEnabled = false\r\nother = true\r\n",
+        );
+        let errors = execute_operations(
+            &[op_replace_text_literal(
+                &[path.to_str().unwrap()],
+                "key.\r\nEnabled = false",
+                "key.\r\nEnabled = true",
+            )],
+            &Selections::new(),
+        );
+        assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        let result = std::fs::read(&path).unwrap();
+        assert_eq!(result, b"key.\r\nEnabled = true\r\nother = true\r\n");
+    }
+
+    #[test]
+    fn replace_text_regex_replaces_partial_match() {
+        // `pattern` is a regex — Width="<anything>" becomes Width="1280".
+        let path = write_temp("mulder_rt_regex.txt", b"<Screen Width=\"800\" />\n");
+        let errors = execute_operations(
+            &[op_replace_text_regex(
+                &[path.to_str().unwrap()],
+                r#"Width="[^"]*""#,
+                r#"Width="1280""#,
+            )],
+            &Selections::new(),
+        );
+        assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        let result = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(result, "<Screen Width=\"1280\" />\n");
     }
 }

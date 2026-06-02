@@ -92,6 +92,7 @@ pub struct OperationAction {
     pub source: Option<String>,
     pub target: Option<String>,
     pub files: Option<Vec<String>>,
+    pub optional_files: Option<Vec<String>>,
     pub pattern: Option<String>,
     pub search: Option<String>,
     pub replacement: Option<String>,

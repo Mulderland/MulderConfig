@@ -95,6 +95,23 @@ fn resolve_files(files: &Option<Vec<String>>) -> Vec<PathBuf> {
     out
 }
 
+fn resolve_optional_files(files: &Option<Vec<String>>) -> Vec<PathBuf> {
+    let Some(list) = files else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter(|f| !f.is_empty())
+        .map(|f| resolve_path(f))
+        .filter(|p| p.exists())
+        .collect()
+}
+
+fn collect_action_files(action: &OperationAction) -> Vec<PathBuf> {
+    let mut out = resolve_files(&action.files);
+    out.extend(resolve_optional_files(&action.optional_files));
+    out
+}
+
 // ── Operations ────────────────────────────────────────────────────────────────
 
 fn exec_set_readonly(action: &OperationAction, read_only: bool) -> Result<(), String> {
@@ -212,7 +229,7 @@ fn exec_replace_line(action: &OperationAction) -> Result<(), String> {
         .split('\n')
         .filter(|l| !l.is_empty())
         .collect();
-    for path in resolve_files(&action.files) {
+    for path in collect_action_files(action) {
         filter_lines_in_file(&path, &re, &replacement_lines)
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
@@ -227,7 +244,7 @@ fn exec_remove_line(action: &OperationAction) -> Result<(), String> {
         .ok_or("Missing 'pattern' for removeLine.")?;
     let re = Regex::new(&format!("(?i){pattern}"))
         .map_err(|e| format!("Invalid regex pattern '{pattern}': {e}"))?;
-    for path in resolve_files(&action.files) {
+    for path in collect_action_files(action) {
         filter_lines_in_file(&path, &re, &[]).map_err(|e| format!("{}: {e}", path.display()))?;
     }
     Ok(())
@@ -254,7 +271,7 @@ fn exec_replace_text(action: &OperationAction) -> Result<(), String> {
         return Err("Missing 'search' or 'pattern' for replaceText.".into());
     };
 
-    for path in resolve_files(&action.files) {
+    for path in collect_action_files(action) {
         let content =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let new_content = match &mode {
@@ -349,6 +366,7 @@ mod tests {
             source: None,
             target: None,
             files: Some(files.iter().map(|s| (*s).into()).collect()),
+            optional_files: None,
             pattern: Some(pattern.into()),
             search: None,
             replacement: Some(replacement.into()),
@@ -362,6 +380,7 @@ mod tests {
             source: Some(source.into()),
             target: Some(target.into()),
             files: None,
+            optional_files: None,
             pattern: None,
             search: None,
             replacement: None,
@@ -375,6 +394,7 @@ mod tests {
             source: Some(source.into()),
             target: Some(target.into()),
             files: None,
+            optional_files: None,
             pattern: None,
             search: None,
             replacement: None,
@@ -637,6 +657,7 @@ mod tests {
             source: None,
             target: None,
             files: Some(files.iter().map(|s| (*s).into()).collect()),
+            optional_files: None,
             pattern: None,
             search: Some(search.into()),
             replacement: Some(replacement.into()),
@@ -650,6 +671,7 @@ mod tests {
             source: None,
             target: None,
             files: Some(files.iter().map(|s| (*s).into()).collect()),
+            optional_files: None,
             pattern: Some(pattern.into()),
             search: None,
             replacement: Some(replacement.into()),
@@ -689,6 +711,28 @@ mod tests {
             &Selections::new(),
         );
         assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        let result = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(result, "<Screen Width=\"1280\" />\n");
+    }
+
+    #[test]
+    fn replace_text_optional_file_missing_produces_no_error() {
+        // An optionalFile that doesn't exist must be silently skipped, not warned.
+        let path = write_temp("mulder_rt_opt_exists.txt", b"<Screen Width=\"800\" />\n");
+        let action = OperationAction {
+            when: None,
+            operation: "replaceText".into(),
+            source: None,
+            target: None,
+            files: Some(vec![path.to_str().unwrap().into()]),
+            optional_files: Some(vec!["/nonexistent/path/settings.cfg".into()]),
+            pattern: Some(r#"Width="[^"]*""#.into()),
+            search: None,
+            replacement: Some("Width=\"1280\"".into()),
+        };
+        let errors = execute_operations(&[action], &Selections::new());
+        assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        // The existing file must still be updated.
         let result = std::fs::read_to_string(&path).unwrap();
         assert_eq!(result, "<Screen Width=\"1280\" />\n");
     }

@@ -131,7 +131,13 @@ impl ConfigValidator {
                     }
                 }
                 "replaceline" | "removeline" => {
-                    if op.files.as_ref().map(|f| f.is_empty()).unwrap_or(true) {
+                    let has_files = !op.files.as_ref().map(|f| f.is_empty()).unwrap_or(true);
+                    let has_opt = !op
+                        .optional_files
+                        .as_ref()
+                        .map(|f| f.is_empty())
+                        .unwrap_or(true);
+                    if !has_files && !has_opt {
                         return Err(format!("Operation '{operation}' requires files"));
                     }
                     if op
@@ -147,7 +153,13 @@ impl ConfigValidator {
                     }
                 }
                 "replacetext" => {
-                    if op.files.as_ref().map(|f| f.is_empty()).unwrap_or(true) {
+                    let has_files = !op.files.as_ref().map(|f| f.is_empty()).unwrap_or(true);
+                    let has_opt = !op
+                        .optional_files
+                        .as_ref()
+                        .map(|f| f.is_empty())
+                        .unwrap_or(true);
+                    if !has_files && !has_opt {
                         return Err("Operation 'replaceText' requires files".into());
                     }
                     let has_search = op
@@ -221,6 +233,7 @@ mod tests {
                     source: Some("tmp.txt".into()),
                     target: None,
                     files: None,
+                    optional_files: None,
                     pattern: None,
                     search: None,
                     replacement: None,
@@ -268,6 +281,7 @@ mod tests {
             source: Some("a.dll".into()),
             target: None,
             files: None,
+            optional_files: None,
             pattern: None,
             search: None,
             replacement: None,
@@ -284,6 +298,7 @@ mod tests {
             source: None,
             target: None,
             files: Some(vec![]),
+            optional_files: None,
             pattern: None,
             search: None,
             replacement: None,
@@ -402,6 +417,7 @@ mod tests {
             source: None,
             target: None,
             files: Some(vec!["Fallout.ini".into()]),
+            optional_files: None,
             pattern: None,
             search: None,
             replacement: None,
@@ -419,6 +435,7 @@ mod tests {
             source: None,
             target: None,
             files: Some(vec!["Fallout.ini".into()]),
+            optional_files: None,
             pattern: None,
             search: Some("OldText".into()),
             replacement: Some("".into()),
@@ -435,6 +452,7 @@ mod tests {
             source: None,
             target: None,
             files: Some(vec!["Fallout.ini".into()]),
+            optional_files: None,
             pattern: Some(r#"Width="[^"]*""#.into()),
             search: Some("Width=\"800\"".into()),
             replacement: Some("Width=\"1280\"".into()),
@@ -451,7 +469,42 @@ mod tests {
             source: None,
             target: None,
             files: Some(vec!["Fallout.ini".into()]),
+            optional_files: None,
             pattern: None,
+            search: None,
+            replacement: Some("Width=\"1280\"".into()),
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn valid_when_replace_text_has_only_optional_files() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "replaceText".into(),
+            source: None,
+            target: None,
+            files: None,
+            optional_files: Some(vec!["settings.cfg".into()]),
+            pattern: Some(r#"Width="[^"]*""#.into()),
+            search: None,
+            replacement: Some("Width=\"1280\"".into()),
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_ok());
+    }
+
+    #[test]
+    fn invalid_when_replace_text_has_no_files_and_no_optional_files() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "replaceText".into(),
+            source: None,
+            target: None,
+            files: None,
+            optional_files: None,
+            pattern: Some(r#"Width="[^"]*""#.into()),
             search: None,
             replacement: Some("Width=\"1280\"".into()),
         }];

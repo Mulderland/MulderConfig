@@ -286,6 +286,122 @@ fn exec_replace_text(action: &OperationAction) -> Result<(), String> {
     Ok(())
 }
 
+/// Where a patch's replacement bytes are located within the target file.
+pub(crate) enum PatchLocator {
+    Offset(u64),
+    /// `pattern` holds `None` for the single contiguous wildcard region to replace.
+    Search {
+        pattern: Vec<Option<u8>>,
+        expected_matches: u32,
+    },
+}
+
+pub(crate) struct ParsedPatch {
+    locator: PatchLocator,
+    bytes: Vec<u8>,
+}
+
+pub(crate) fn parse_patch(p: &crate::config::model::BytePatch) -> Result<ParsedPatch, String> {
+    let bytes = parse_hex_bytes(&p.bytes).ok_or_else(|| {
+        format!(
+            "Invalid bytes '{}': expected space-separated hex like \"B4 42\"",
+            p.bytes
+        )
+    })?;
+
+    let offset = p.offset.as_deref().filter(|s| !s.trim().is_empty());
+    let search = p.search.as_deref().filter(|s| !s.trim().is_empty());
+    let expected_matches = p.expected_matches;
+
+    if offset.is_some() && search.is_some() {
+        return Err("Patch cannot specify both 'offset' and 'search'".into());
+    }
+
+    if let Some(offset_str) = offset {
+        if expected_matches.is_some() {
+            return Err(
+                "Patch with 'offset' cannot specify 'expectedMatches' (only valid with 'search')"
+                    .into(),
+            );
+        }
+        let offset = parse_offset(offset_str)
+            .ok_or_else(|| format!("Invalid offset '{offset_str}': expected decimal or 0x hex"))?;
+        return Ok(ParsedPatch {
+            locator: PatchLocator::Offset(offset),
+            bytes,
+        });
+    }
+
+    if let Some(search_str) = search {
+        let expected_matches =
+            expected_matches.ok_or("Patch with 'search' requires 'expectedMatches'".to_string())?;
+        let pattern = parse_search_pattern(search_str).ok_or_else(|| {
+            format!(
+                "Invalid search pattern '{search_str}': expected space-separated hex bytes or '??' wildcards"
+            )
+        })?;
+        validate_wildcard_region(&pattern, bytes.len())?;
+        return Ok(ParsedPatch {
+            locator: PatchLocator::Search {
+                pattern,
+                expected_matches,
+            },
+            bytes,
+        });
+    }
+
+    if expected_matches.is_some() {
+        return Err("Patch specifies 'expectedMatches' without 'search'".into());
+    }
+
+    Err("Patch requires either 'offset' or 'search'".into())
+}
+
+/// Ensures the pattern's `??` wildcards form exactly one contiguous run whose
+/// length matches the replacement bytes, since that run is what gets replaced.
+fn validate_wildcard_region(pattern: &[Option<u8>], bytes_len: usize) -> Result<(), String> {
+    let wildcard_positions: Vec<usize> = pattern
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| b.is_none())
+        .map(|(i, _)| i)
+        .collect();
+    if wildcard_positions.is_empty() {
+        return Err("Search pattern must contain at least one '??' wildcard byte".into());
+    }
+    let first = wildcard_positions[0];
+    let last = *wildcard_positions.last().unwrap();
+    if last - first + 1 != wildcard_positions.len() {
+        return Err("Search pattern wildcards ('??') must form a single contiguous region".into());
+    }
+    if wildcard_positions.len() != bytes_len {
+        return Err(format!(
+            "Search pattern wildcard region ({} byte(s)) must match 'bytes' length ({} byte(s))",
+            wildcard_positions.len(),
+            bytes_len
+        ));
+    }
+    Ok(())
+}
+
+/// Returns the start offset of every occurrence of `pattern` in `data`, where
+/// `None` entries in `pattern` match any byte.
+fn find_matches(data: &[u8], pattern: &[Option<u8>]) -> Vec<u64> {
+    let plen = pattern.len();
+    if plen == 0 || data.len() < plen {
+        return Vec::new();
+    }
+    (0..=(data.len() - plen))
+        .filter(|&start| {
+            data[start..start + plen]
+                .iter()
+                .zip(pattern.iter())
+                .all(|(b, p)| p.is_none_or(|expected| *b == expected))
+        })
+        .map(|start| start as u64)
+        .collect()
+}
+
 fn exec_patch_bytes(action: &OperationAction) -> Result<(), String> {
     let patches = action
         .patches
@@ -294,32 +410,43 @@ fn exec_patch_bytes(action: &OperationAction) -> Result<(), String> {
         .ok_or("Missing 'patches' for patchBytes.")?;
 
     // Parse all patches upfront so we fail early on bad input.
-    let parsed: Vec<(u64, Vec<u8>)> = patches
+    let parsed: Vec<ParsedPatch> = patches
         .iter()
-        .map(|p| {
-            let offset = parse_offset(&p.offset).ok_or_else(|| {
-                format!("Invalid offset '{}': expected decimal or 0x hex", p.offset)
-            })?;
-            let bytes = parse_hex_bytes(&p.bytes).ok_or_else(|| {
-                format!(
-                    "Invalid bytes '{}': expected space-separated hex like \"B4 42\"",
-                    p.bytes
-                )
-            })?;
-            Ok((offset, bytes))
-        })
+        .map(parse_patch)
         .collect::<Result<_, String>>()?;
 
     for path in collect_action_files(action) {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        let file_len = file
-            .metadata()
-            .map_err(|e| format!("{}: {e}", path.display()))?
-            .len();
-        for (offset, bytes) in &parsed {
+        let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+
+        // Resolve every patch to concrete (offset, bytes) writes, failing before
+        // touching the file if any search doesn't produce exactly the expected matches.
+        let mut writes: Vec<(u64, &[u8])> = Vec::with_capacity(parsed.len());
+        for patch in &parsed {
+            match &patch.locator {
+                PatchLocator::Offset(offset) => writes.push((*offset, &patch.bytes)),
+                PatchLocator::Search {
+                    pattern,
+                    expected_matches,
+                } => {
+                    let matches = find_matches(&data, pattern);
+                    if matches.len() as u32 != *expected_matches {
+                        return Err(format!(
+                            "{}: Patch failed: expected {} match for pattern, found {}.",
+                            path.display(),
+                            expected_matches,
+                            matches.len()
+                        ));
+                    }
+                    let wildcard_start = pattern.iter().position(|b| b.is_none()).unwrap() as u64;
+                    for m in matches {
+                        writes.push((m + wildcard_start, &patch.bytes));
+                    }
+                }
+            }
+        }
+
+        let file_len = data.len() as u64;
+        for (offset, bytes) in &writes {
             let end = offset + bytes.len() as u64;
             if end > file_len {
                 return Err(format!(
@@ -328,7 +455,14 @@ fn exec_patch_bytes(action: &OperationAction) -> Result<(), String> {
                     bytes.len()
                 ));
             }
-            use std::io::{Seek, SeekFrom, Write};
+        }
+
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        use std::io::{Seek, SeekFrom, Write};
+        for (offset, bytes) in &writes {
             file.seek(SeekFrom::Start(*offset))
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             file.write_all(bytes)
@@ -350,6 +484,19 @@ pub fn parse_offset(s: &str) -> Option<u64> {
 pub fn parse_hex_bytes(s: &str) -> Option<Vec<u8>> {
     s.split_whitespace()
         .map(|tok| u8::from_str_radix(tok, 16).ok())
+        .collect()
+}
+
+/// Parses a hex pattern like "AA BB ?? ??" into bytes, with `None` for `??` wildcards.
+pub fn parse_search_pattern(s: &str) -> Option<Vec<Option<u8>>> {
+    s.split_whitespace()
+        .map(|tok| -> Option<Option<u8>> {
+            if tok == "??" {
+                Some(None)
+            } else {
+                u8::from_str_radix(tok, 16).ok().map(Some)
+            }
+        })
         .collect()
 }
 
@@ -828,9 +975,41 @@ mod tests {
                 patches
                     .into_iter()
                     .map(|(offset, bytes)| crate::config::model::BytePatch {
-                        offset: format!("0x{offset:X}"),
+                        offset: Some(format!("0x{offset:X}")),
+                        search: None,
+                        expected_matches: None,
                         bytes: bytes.into(),
                     })
+                    .collect(),
+            ),
+        }
+    }
+
+    fn op_patch_bytes_search(
+        files: &[&str],
+        patches: Vec<(&str, Option<u32>, &str)>,
+    ) -> OperationAction {
+        OperationAction {
+            when: None,
+            operation: "patchBytes".into(),
+            source: None,
+            target: None,
+            files: Some(files.iter().map(|s| (*s).into()).collect()),
+            optional_files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+            patches: Some(
+                patches
+                    .into_iter()
+                    .map(
+                        |(search, expected_matches, bytes)| crate::config::model::BytePatch {
+                            offset: None,
+                            search: Some(search.into()),
+                            expected_matches,
+                            bytes: bytes.into(),
+                        },
+                    )
                     .collect(),
             ),
         }
@@ -885,6 +1064,119 @@ mod tests {
             !errors.is_empty(),
             "Expected an error for out-of-bounds patch"
         );
+    }
+
+    #[test]
+    fn patch_bytes_search_replaces_wildcard_region() {
+        let data = [0x00, 0xC7, 0x81, 0xAC, 0x39, 0x8E, 0xE3, 0x3F, 0x48, 0xC7];
+        let path = write_temp("mulder_pb_search_basic.bin", &data);
+        let errors = execute_operations(
+            &[op_patch_bytes_search(
+                &[path.to_str().unwrap()],
+                vec![("00 C7 81 AC ?? ?? ?? ?? 48 C7", Some(1), "26 B4 17 40")],
+            )],
+            &Selections::new(),
+        );
+        assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        let result = std::fs::read(&path).unwrap();
+        assert_eq!(&result[4..8], &[0x26, 0xB4, 0x17, 0x40]);
+        assert_eq!(&result[..4], &[0x00, 0xC7, 0x81, 0xAC]);
+        assert_eq!(&result[8..], &[0x48, 0xC7]);
+    }
+
+    #[test]
+    fn patch_bytes_search_no_match_returns_error() {
+        let data = [0x00u8; 16];
+        let path = write_temp("mulder_pb_search_nomatch.bin", &data);
+        let errors = execute_operations(
+            &[op_patch_bytes_search(
+                &[path.to_str().unwrap()],
+                vec![("AA BB ?? ??", Some(1), "11 22")],
+            )],
+            &Selections::new(),
+        );
+        assert!(!errors.is_empty(), "Expected an error for no matches");
+        // The file must not be modified when validation fails.
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+    }
+
+    #[test]
+    fn patch_bytes_search_without_expected_matches_returns_error() {
+        let data = [0xAA, 0xBB, 0x00, 0x00];
+        let path = write_temp("mulder_pb_search_no_expected.bin", &data);
+        let errors = execute_operations(
+            &[op_patch_bytes_search(
+                &[path.to_str().unwrap()],
+                vec![("AA BB ?? ??", None, "11 22")],
+            )],
+            &Selections::new(),
+        );
+        assert!(
+            !errors.is_empty(),
+            "Expected an error when 'search' is used without 'expectedMatches'"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+    }
+
+    #[test]
+    fn patch_bytes_offset_with_expected_matches_returns_error() {
+        let data = [0x00u8; 8];
+        let path = write_temp("mulder_pb_offset_with_expected.bin", &data);
+        let action = OperationAction {
+            when: None,
+            operation: "patchBytes".into(),
+            source: None,
+            target: None,
+            files: Some(vec![path.to_str().unwrap().into()]),
+            optional_files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+            patches: Some(vec![crate::config::model::BytePatch {
+                offset: Some("0x0".into()),
+                search: None,
+                expected_matches: Some(1),
+                bytes: "AA BB".into(),
+            }]),
+        };
+        let errors = execute_operations(&[action], &Selections::new());
+        assert!(
+            !errors.is_empty(),
+            "Expected an error when 'offset' is combined with 'expectedMatches'"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+    }
+
+    #[test]
+    fn patch_bytes_search_too_many_matches_returns_error() {
+        let data = [0xAA, 0xBB, 0x00, 0x00, 0xAA, 0xBB, 0x11, 0x11];
+        let path = write_temp("mulder_pb_search_toomany.bin", &data);
+        let errors = execute_operations(
+            &[op_patch_bytes_search(
+                &[path.to_str().unwrap()],
+                vec![("AA BB ?? ??", Some(1), "11 22")],
+            )],
+            &Selections::new(),
+        );
+        assert!(!errors.is_empty(), "Expected an error for ambiguous match");
+        assert_eq!(std::fs::read(&path).unwrap(), data);
+    }
+
+    #[test]
+    fn patch_bytes_search_applies_to_all_expected_matches() {
+        let data = [0xAA, 0xBB, 0x00, 0x00, 0xAA, 0xBB, 0x00, 0x00];
+        let path = write_temp("mulder_pb_search_multi.bin", &data);
+        let errors = execute_operations(
+            &[op_patch_bytes_search(
+                &[path.to_str().unwrap()],
+                vec![("AA BB ?? ??", Some(2), "11 22")],
+            )],
+            &Selections::new(),
+        );
+        assert!(errors.is_empty(), "Expected no errors, got: {:?}", errors);
+        let result = std::fs::read(&path).unwrap();
+        assert_eq!(&result[2..4], &[0x11, 0x22]);
+        assert_eq!(&result[6..8], &[0x11, 0x22]);
     }
 
     // ── parse_offset / parse_hex_bytes ────────────────────────────────────────

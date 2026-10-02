@@ -147,7 +147,14 @@ For `replaceText`, use either `search` (literal string) or `pattern` (case-insen
 
 ### patchBytes
 
-Writes raw bytes at specific offsets in a binary file. Offsets can be decimal or `0x`-prefixed hex. Bytes are space-separated hex pairs.
+Writes raw bytes in a binary file, either at a fixed offset or by locating a byte-pattern search. Each entry in `patches` must use exactly one of these two forms:
+
+- `offset` + `bytes`: decimal or `0x`-prefixed hex absolute offset. Bytes are written as-is at that offset. `expectedMatches` is not allowed with `offset`.
+- `search` + `bytes` + `expectedMatches`: a hex pattern where `??` marks a single contiguous wildcard region to replace. The wildcard region's length must equal `bytes`' length. `expectedMatches` is required and is the exact number of occurrences required in the file; the operation fails without modifying the file if the actual match count differs.
+
+Mixing fields from both forms (e.g. `search` without `expectedMatches`, or `offset` with `expectedMatches`) is rejected at validation time.
+
+`search` patches are resistant to game updates that move code around, since they find their target by matching bytes around the wildcard region instead of relying on a fixed offset. Because the wildcards are the bytes being replaced (not bytes that must match a previous value), a `search` patch keeps working even after a previous patch already changed those bytes to something else.
 
 ```json
 {
@@ -156,7 +163,7 @@ Writes raw bytes at specific offsets in a binary file. Offsets can be decimal or
   "files": ["redist\\game.exe"],
   "patches": [
     { "offset": "0x82540", "bytes": "94 42" },
-    { "offset": "0x8BA74", "bytes": "94 42" }
+    { "search": "48 C7 81 B0 00 00 00 ?? ?? ?? ?? 48 C7", "expectedMatches": 1, "bytes": "94 42 00 00" }
   ]
 }
 ```

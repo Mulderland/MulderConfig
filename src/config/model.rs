@@ -102,6 +102,8 @@ pub struct OperationAction {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BytePatch {
-    pub offset: String,
+    pub offset: Option<String>,
+    pub search: Option<String>,
+    pub expected_matches: Option<u32>,
     pub bytes: String,
 }

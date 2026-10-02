@@ -1,4 +1,3 @@
-use crate::apply::file_ops::{parse_hex_bytes, parse_offset};
 use crate::config::model::{ConfigModel, OptionGroupType};
 use std::collections::HashSet;
 
@@ -202,17 +201,8 @@ impl ConfigValidator {
                         }
                         Some(patches) => {
                             for patch in patches {
-                                if parse_offset(&patch.offset).is_none() {
-                                    return Err(format!(
-                                        "Operation 'patchBytes': invalid offset '{}'",
-                                        patch.offset
-                                    ));
-                                }
-                                if parse_hex_bytes(&patch.bytes).is_none() {
-                                    return Err(format!(
-                                        "Operation 'patchBytes': invalid bytes '{}'",
-                                        patch.bytes
-                                    ));
+                                if let Err(e) = crate::apply::file_ops::parse_patch(patch) {
+                                    return Err(format!("Operation 'patchBytes': {e}"));
                                 }
                             }
                         }
@@ -567,7 +557,9 @@ mod tests {
             search: None,
             replacement: None,
             patches: Some(vec![crate::config::model::BytePatch {
-                offset: "0x82540".into(),
+                offset: Some("0x82540".into()),
+                search: None,
+                expected_matches: None,
                 bytes: "B4 42".into(),
             }]),
         }];
@@ -588,7 +580,124 @@ mod tests {
             search: None,
             replacement: None,
             patches: Some(vec![crate::config::model::BytePatch {
-                offset: "nope".into(),
+                offset: Some("nope".into()),
+                search: None,
+                expected_matches: None,
+                bytes: "B4 42".into(),
+            }]),
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn valid_patch_bytes_with_search() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "patchBytes".into(),
+            source: None,
+            target: None,
+            files: Some(vec!["Penumbra.exe".into()]),
+            optional_files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+            patches: Some(vec![crate::config::model::BytePatch {
+                offset: None,
+                search: Some("AA BB ?? ?? CC".into()),
+                expected_matches: Some(1),
+                bytes: "11 22".into(),
+            }]),
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_ok());
+    }
+
+    #[test]
+    fn invalid_patch_bytes_wildcard_bytes_length_mismatch() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "patchBytes".into(),
+            source: None,
+            target: None,
+            files: Some(vec!["Penumbra.exe".into()]),
+            optional_files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+            patches: Some(vec![crate::config::model::BytePatch {
+                offset: None,
+                search: Some("AA BB ?? ?? CC".into()),
+                expected_matches: Some(1),
+                bytes: "11".into(),
+            }]),
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn invalid_patch_bytes_missing_offset_and_search() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "patchBytes".into(),
+            source: None,
+            target: None,
+            files: Some(vec!["Penumbra.exe".into()]),
+            optional_files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+            patches: Some(vec![crate::config::model::BytePatch {
+                offset: None,
+                search: None,
+                expected_matches: None,
+                bytes: "B4 42".into(),
+            }]),
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn invalid_patch_bytes_search_without_expected_matches() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "patchBytes".into(),
+            source: None,
+            target: None,
+            files: Some(vec!["Penumbra.exe".into()]),
+            optional_files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+            patches: Some(vec![crate::config::model::BytePatch {
+                offset: None,
+                search: Some("AA BB ?? ?? CC".into()),
+                expected_matches: None,
+                bytes: "11 22".into(),
+            }]),
+        }];
+        assert!(ConfigValidator::validate(&cfg).is_err());
+    }
+
+    #[test]
+    fn invalid_patch_bytes_offset_with_expected_matches() {
+        let mut cfg = minimal_valid();
+        cfg.actions.operations = vec![OperationAction {
+            when: None,
+            operation: "patchBytes".into(),
+            source: None,
+            target: None,
+            files: Some(vec!["Penumbra.exe".into()]),
+            optional_files: None,
+            pattern: None,
+            search: None,
+            replacement: None,
+            patches: Some(vec![crate::config::model::BytePatch {
+                offset: Some("0x82540".into()),
+                search: None,
+                expected_matches: Some(1),
                 bytes: "B4 42".into(),
             }]),
         }];

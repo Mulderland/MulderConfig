@@ -1,8 +1,9 @@
 use native_windows_gui as nwg;
 use nwg::ControlHandle;
-use windows_sys::Win32::Foundation::RECT;
+use windows_sys::Win32::Foundation::{RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, CreateSolidBrush, DeleteObject, FillRect, SetBkMode, SetTextColor,
+    CreateFontIndirectW, CreateSolidBrush, DeleteObject, FillRect, GetDC, GetTextExtentPoint32W,
+    ReleaseDC, SelectObject, SetBkMode, SetTextColor,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
@@ -28,8 +29,11 @@ const SS_ETCHEDHORZ: u32 = 0x0010;
 const SPI_GETNONCLIENTMETRICS: u32 = 0x0029;
 
 const FOOTER_LABEL_H: i32 = 12;
-const FOOTER_LINK_H: i32 = 12;
-const FOOTER_GAP: i32 = 4;
+const FOOTER_GAP: i32 = 8;
+const KOFI_IMG_W: i32 = 127;
+const KOFI_IMG_H: i32 = 32;
+
+static KOFI_PNG: &[u8] = include_bytes!("../../kofi.png");
 
 // --- Fonts ---
 
@@ -206,7 +210,54 @@ pub fn apply_theme(window: &nwg::Window, dark_panels: &[ControlHandle], frames: 
 // --- Footer ---
 
 pub fn footer_section_height() -> i32 {
-    6 + 8 + FOOTER_LABEL_H + FOOTER_GAP + FOOTER_LINK_H
+    6 + 8 + FOOTER_LABEL_H + FOOTER_GAP + KOFI_IMG_H
+}
+
+/// Measures the pixel width of `text` rendered with `font`, using the screen DC.
+fn measure_text_width(font: isize, text: &str) -> i32 {
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    unsafe {
+        let hdc = GetDC(std::ptr::null_mut());
+        let old_font = SelectObject(hdc, font as *mut _);
+        let mut size: SIZE = std::mem::zeroed();
+        GetTextExtentPoint32W(hdc, wide.as_ptr(), wide.len() as i32, &mut size);
+        SelectObject(hdc, old_font);
+        ReleaseDC(std::ptr::null_mut(), hdc);
+        size.cx
+    }
+}
+
+/// Opens `url` in the default browser on click, and shows a hand cursor on hover.
+fn bind_link_click(
+    handle: &ControlHandle,
+    handler_id: usize,
+    url: &'static str,
+) -> Result<nwg::RawEventHandler, nwg::NwgError> {
+    nwg::bind_raw_event_handler(handle, handler_id, move |_, msg, _, _| match msg {
+        WM_LBUTTONUP => {
+            let wide_url: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+            let op: Vec<u16> = "open\0".encode_utf16().collect();
+            unsafe {
+                ShellExecuteW(
+                    std::ptr::null_mut(),
+                    op.as_ptr(),
+                    wide_url.as_ptr(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    1,
+                );
+            }
+            None
+        }
+        WM_SETCURSOR => {
+            let hcur = unsafe { LoadCursorW(std::ptr::null_mut(), 32649 as *const u16) };
+            unsafe {
+                SetCursor(hcur);
+            }
+            Some(1)
+        }
+        _ => None,
+    })
 }
 
 /// Builds the separator + footer labels below the buttons.
@@ -245,12 +296,21 @@ pub fn build_footer(
         );
     }
 
+    // First line split into three adjacent labels so only "Mulderland" renders as a link
+    const SEG_BEFORE: &str = "MulderConfig is part of the ";
+    const SEG_LINK: &str = "Mulderland";
+    const SEG_AFTER: &str = " project";
+
+    let w_before = measure_text_width(fonts.small, SEG_BEFORE);
+    let w_link = measure_text_width(fonts.link, SEG_LINK);
+    let w_after = measure_text_width(fonts.small, SEG_AFTER);
+    let start_x = margin + (window_w - margin * 2 - (w_before + w_link + w_after)) / 2;
+
     let mut foot_text = nwg::Label::default();
     nwg::Label::builder()
-        .text("MulderConfig is part of the Mulderland project")
-        .size((window_w - margin * 2, FOOTER_LABEL_H))
-        .position((margin, y_footer))
-        .h_align(nwg::HTextAlign::Center)
+        .text(SEG_BEFORE)
+        .size((w_before, FOOTER_LABEL_H))
+        .position((start_x, y_footer))
         .parent(window)
         .build(&mut foot_text)
         .expect("Failed to build footer label");
@@ -260,53 +320,68 @@ pub fn build_footer(
         }
     }
 
-    let mut foot_link = nwg::Label::default();
+    let mut foot_site_link = nwg::Label::default();
     nwg::Label::builder()
-        .text("www.mulderland.com")
-        .size((window_w - margin * 2, FOOTER_LINK_H))
-        .position((margin, y_footer + FOOTER_LABEL_H + FOOTER_GAP))
-        .h_align(nwg::HTextAlign::Center)
+        .text(SEG_LINK)
+        .size((w_link, FOOTER_LABEL_H))
+        .position((start_x + w_before, y_footer))
         .parent(window)
-        .build(&mut foot_link)
+        .build(&mut foot_site_link)
         .expect("Failed to build footer link");
-    if let nwg::ControlHandle::Hwnd(h) = foot_link.handle {
+    if let nwg::ControlHandle::Hwnd(h) = foot_site_link.handle {
         unsafe {
             SendMessageW(h as _, WM_SETFONT, fonts.link as usize, 1);
         }
     }
 
-    let _foot_link_handler =
-        nwg::bind_raw_event_handler(&foot_link.handle, 0x10011, move |_, msg, _, _| match msg {
-            WM_LBUTTONUP => {
-                let url: Vec<u16> = "https://www.mulderland.com?utm_source=MulderConfig\0"
-                    .encode_utf16()
-                    .collect();
-                let op: Vec<u16> = "open\0".encode_utf16().collect();
-                unsafe {
-                    ShellExecuteW(
-                        std::ptr::null_mut(),
-                        op.as_ptr(),
-                        url.as_ptr(),
-                        std::ptr::null(),
-                        std::ptr::null(),
-                        1,
-                    );
-                }
-                None
-            }
-            WM_SETCURSOR => {
-                let hcur = unsafe { LoadCursorW(std::ptr::null_mut(), 32649 as *const u16) };
-                unsafe {
-                    SetCursor(hcur);
-                }
-                Some(1)
-            }
-            _ => None,
-        });
-    // Keep controls and handler alive for the duration of the program
-    std::mem::forget(_foot_link_handler);
-    std::mem::forget(foot_text);
-    std::mem::forget(foot_link);
+    let mut foot_after = nwg::Label::default();
+    nwg::Label::builder()
+        .text(SEG_AFTER)
+        .size((w_after, FOOTER_LABEL_H))
+        .position((start_x + w_before + w_link, y_footer))
+        .parent(window)
+        .build(&mut foot_after)
+        .expect("Failed to build footer label");
+    if let nwg::ControlHandle::Hwnd(h) = foot_after.handle {
+        unsafe {
+            SendMessageW(h as _, WM_SETFONT, fonts.small as usize, 1);
+        }
+    }
 
-    y_footer + FOOTER_LABEL_H + FOOTER_GAP + FOOTER_LINK_H
+    let _foot_site_link_handler = bind_link_click(
+        &foot_site_link.handle,
+        0x10012,
+        "https://www.mulderland.com/?utm_source=MulderConfig",
+    );
+
+    let mut kofi_bitmap = nwg::Bitmap::default();
+    nwg::Bitmap::builder()
+        .source_bin(Some(KOFI_PNG))
+        .build(&mut kofi_bitmap)
+        .expect("Failed to load kofi image");
+
+    let mut foot_link = nwg::ImageFrame::default();
+    nwg::ImageFrame::builder()
+        .bitmap(Some(&kofi_bitmap))
+        .size((KOFI_IMG_W, KOFI_IMG_H))
+        .position((
+            margin + (window_w - margin * 2 - KOFI_IMG_W) / 2,
+            y_footer + FOOTER_LABEL_H + FOOTER_GAP,
+        ))
+        .parent(window)
+        .build(&mut foot_link)
+        .expect("Failed to build footer link");
+
+    let _foot_link_handler =
+        bind_link_click(&foot_link.handle, 0x10011, "https://ko-fi.com/mulderland");
+    // Keep controls, handler and bitmap alive for the duration of the program
+    std::mem::forget(_foot_link_handler);
+    std::mem::forget(_foot_site_link_handler);
+    std::mem::forget(foot_text);
+    std::mem::forget(foot_site_link);
+    std::mem::forget(foot_after);
+    std::mem::forget(foot_link);
+    std::mem::forget(kofi_bitmap);
+
+    y_footer + FOOTER_LABEL_H + FOOTER_GAP + KOFI_IMG_H
 }
